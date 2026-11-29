@@ -1,0 +1,478 @@
+"""AC-R10 to AC-R15: the real daemon in control on the fake machine."""
+import io
+import os
+import tempfile
+
+from surface_power import daemon, monitor
+from surface_power.adapters import fan as fanmod
+from surface_power.adapters import inputs as inp
+from surface_power.adapters import msr
+from surface_power.adapters.outputs import HARD, WINDOW_HARD_US, MsrTarget, WindowTarget
+from surface_power.engine.graph import _reaches
+from surface_power.loader.model import ChannelRef
+
+from .machine import FanTransport, Machine, offset_kelvin
+from .model import (HOT_C, PL1, SLIDER, TOL, Result, Run, celsius, dk, is_skin, is_temperature, listed, name, short, worst)
+
+KEYS = ("AC-R10", "AC-R11", "AC-R12", "AC-R13", "AC-R14", "AC-R15")
+TOL_UW = 200_000
+
+
+class NotRunnable(Exception):
+    pass
+
+
+class Session:
+    """One daemon run. Every cycle's writes are judged (AC-R10); thermal actions are recorded instead of run."""
+
+    def __init__(self, device, blob, results: dict, bad: dict):
+        self.results, self.bad = results, bad
+        probe = Run(blob, device.profile.variant)
+        self.machine = Machine(device, probe.graph.inputs)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out = io.StringIO()
+        self.fan = FanTransport()
+        self.actions = []
+        self.t = 0
+        run_dir, state_dir = os.path.join(self.tmp.name, "run"), os.path.join(self.tmp.name, "state")
+        base = ["--root", self.machine.fs.root, "--blob", blob.path, "--run-dir", run_dir, "--state-dir", state_dir, "--control"]
+        self.partial = False
+        for extra in ([], ["--allow-partial-outputs"]):
+            self.out.seek(0)
+            self.out.truncate()
+            try:
+                self.d = daemon.Daemon(daemon.parse_args(base + extra), monitor.Journal(stream=self.out),
+                                       fan_transport=self.fan, ec_transport=self.machine.ec)
+            except daemon.Idle as e:
+                self.close()
+                raise NotRunnable(f"the daemon stays idle: {e}") from None
+            if self.d.mode == "control":
+                self.partial = bool(extra)
+                break
+            reason = self.d.mode_reason
+            self.d.stop()
+        if self.d.mode != "control":
+            self.close()
+            raise NotRunnable(f"control not possible: {reason}")
+        self.d.actions.runner = lambda cmd: self.actions.append((self.t, cmd)) or True
+        self.firmware = dict(self.d.snapshot.values)
+        self.firmware_caps = self.machine.caps()
+        self.frames_judged = 0
+
+    def close(self):
+        self.machine.cleanup()
+        self.tmp.cleanup()
+
+    def stop(self):
+        self.d.stop()
+        self.check_firmware("stop")
+        self.close()
+
+    # --- reading ---
+    def limits(self) -> dict:
+        """Every limit and cap in force now: name -> value (µW, µs, kHz, MHz)."""
+        out = {}
+        for ref, t in self.d.outputs.targets.items():
+            v = t.read_uw()
+            if v is not None and not isinstance(t, WindowTarget):
+                out[name(ref)] = v
+        out.update({k: v for k, v in self.machine.caps().items() if v is not None})
+        return out
+
+    def firmware_uw(self, ref, t):
+        raw = self.firmware.get(t.snapshot_key)
+        if raw is None:
+            return None
+        if isinstance(t, MsrTarget):
+            return int(round((int(raw, 16) & msr.PL3_LIMIT_MASK) * t.unit_w * 1e6))
+        return int(raw)
+
+    # --- judging ---
+    def check_writes(self):
+        """AC-R10."""
+        res = self.results["AC-R10"]
+        for ref, t in self.d.outputs.targets.items():
+            v, fw = t.read_uw(), self.firmware_uw(ref, t)
+            if v is None or v == fw:
+                continue
+            res.checked += 1
+            if isinstance(t, WindowTarget):
+                lo, hi = WINDOW_HARD_US
+                lo, hi = lo * 0.98, hi * 1.02
+            else:
+                lo, hi = (HARD[t.name][0] * 1e6, HARD[t.name][1] * 1e6)
+                rng = self.d.graph.output_ranges.get(ref)
+                if rng is not None:
+                    lo, hi = max(lo, rng.min * 1000), min(hi, rng.max * 1000)
+                lo, hi = lo - TOL_UW, hi + TOL_UW
+            if not lo <= v <= hi:
+                worst(self.bad["AC-R10"], ref, 1, f"{name(ref)} reads {v / 1e6:g}, outside {lo / 1e6:g} .. {hi / 1e6:g}")
+        for t in self.d.throttle.targets:
+            v = t.read()
+            if v is None or v == t.baseline:
+                continue
+            res.checked += 1
+            if not t.floor() - t.step <= v <= t.baseline:
+                worst(self.bad["AC-R10"], t.name, 1, f"{t.name} reads {v}, outside {t.floor()} .. {t.baseline}")
+        for tc, cid, iid, payload in self.fan.sent[self.frames_judged:]:
+            res.checked += 1
+            if tc == fanmod.TC_TMP and cid == 0x24:
+                if abs(offset_kelvin(payload)) > 5.001:
+                    worst(self.bad["AC-R10"], "offset", 1, f"sensor offset {offset_kelvin(payload):g} K")
+                continue
+            for ref, c in self.d.fan.chans.items():
+                sp = c.spec
+                if (sp.tc, sp.cid, sp.iid) == (tc, cid, iid) and sp.fmt in ("u8", "u16"):
+                    value = int.from_bytes(payload, "little")
+                    if value > sp.hi:
+                        worst(self.bad["AC-R10"], ref, 1, f"{short(ref)}: request {value} above {sp.hi:g}")
+        self.frames_judged = len(self.fan.sent)
+
+    def check_firmware(self, when: str):
+        """AC-R11: bit-identical to the firmware values."""
+        res = self.results["AC-R11"]
+        for key, want in self.firmware.items():
+            m = msr.parse_key(key)
+            if m:
+                v = msr.read_dev(*m)
+                got = None if v is None else f"{v:#018x}"
+            else:
+                try:
+                    with open(key) as f:
+                        got = f.read().strip()
+                except OSError:
+                    got = None
+            res.checked += 1
+            if got != want:
+                worst(self.bad["AC-R11"], (when, key), 1, f"at {when}: {key.split('/sys/')[-1]} reads {got}, firmware {want}")
+
+    # --- driving ---
+    def cycle(self, temp: float | None = None):
+        if temp is not None:
+            self.machine.temperatures(temp, (self.t // 1000) % 2)
+        before = self.d.state
+        self.d.cycle(self.t)
+        self.t += 1000
+        self.check_writes()
+        if self.d.state == "yielded" and before != "yielded":
+            self.check_firmware("yield")
+
+    def run(self, seconds: int, temp: float | None = None):
+        for _ in range(seconds):
+            self.cycle(temp)
+
+    def no_raise(self, label: str, seconds: int, temp: float | None, start: dict, until_control: bool = True) -> dict:
+        """AC-R12: from `start` on no limit or cap goes up while the fault or the emergency lasts. Returns the first second of
+        each state seen."""
+        res = self.results["AC-R12"]
+        previous, states = dict(start), {}
+        for second in range(seconds):
+            self.cycle(temp)
+            states.setdefault(self.d.state, second)
+            now = self.limits()
+            if until_control and self.d.state == "control" and "emergency" in states:
+                break
+            for key, v in now.items():
+                res.checked += 1
+                if key in previous and v > previous[key] + (TOL_UW if previous[key] > 10_000_000 else 0):
+                    worst(self.bad["AC-R12"], (label.split(",")[0], key), v - previous[key],
+                          f"{label}: {key} rises {previous[key]} -> {v} at second {second} (state {self.d.state})")
+            if self.d.state == "emergency":
+                for ref, t in self.d.outputs.targets.items():
+                    fw = self.firmware_uw(ref, t)
+                    v = t.read_uw()
+                    if fw and v and not isinstance(t, WindowTarget) and v > fw + TOL_UW:
+                        worst(self.bad["AC-R12"], ("fw", ref), v - fw,
+                              f"{label}: {name(ref)} {v / 1e6:g} W stays above the firmware value {fw / 1e6:g} W in the emergency")
+            previous = now
+        return states
+
+
+# The slider states Linux can produce, per power source (spec inputs 3): profile x AC or battery.
+LINUX_SITUATIONS = frozenset({(1, True), (3, True), (5, True), (2, False), (4, False), (6, False), (7, False)})
+
+
+def judge_lost(device, blob, res: Result) -> None:
+    """AC-R5 on what the daemon writes. Every situation in which the blob's computation goes above the unthrottled value is
+    replayed with the real daemon: the same input is lost there, and every limit is watched for 150 s (the hold, the emergency
+    and beyond). A rise the daemon does not write becomes a finding. A situation counts as judged only if the daemon noticed
+    the loss."""
+    if not res.cases:
+        return
+    prevented, written, impossible, unjudged, no_control = {}, {}, {}, {}, {}
+    for (label, slider, ac, soc, temp), case in sorted(res.cases.items(), key=lambda kv: str(kv[0])):
+        where = f"slider {slider}, {'AC' if ac else 'battery'}, charge {soc} %, {temp:g} °C"
+        if (slider, ac) not in LINUX_SITUATIONS:
+            worst(impossible, label, 1, f"without {label}: Linux does not produce this slider state with this source ({where})")
+            continue
+        try:
+            s = Session(device, blob, {k: Result() for k in KEYS}, {k: {} for k in KEYS})
+        except NotRunnable as e:                      # the fake lacks a source the real device has (NVML): not judged
+            worst(no_control, label, 1, f"without {label}: not replayed, {e} ({where})")
+            continue
+        s.machine.slider(slider)
+        s.machine.charge(soc)
+        s.run(180, temp)
+        before = {ref: t.read_uw() for ref, t in s.d.outputs.targets.items()}
+        # The replay must start where the blob's computation started: with a limit already above the unthrottled value before the
+        # loss, "no rise" would prove nothing.
+        mismatch = [name(ref) for ref, t in s.d.outputs.targets.items()
+                    if ref in case["limits"] and before[ref] is not None and before[ref] != s.firmware_uw(ref, t)
+                    and before[ref] > case["ceiling"][ref] * 1000 + TOL_UW]
+        if mismatch:
+            worst(unjudged, label, 1, f"without {label}: {', '.join(mismatch)} is above the unthrottled value before the loss, "
+                                      f"the replay does not match ({where})")
+            s.stop()
+            continue
+        lost = [r for r in case["refs"] if r in s.d.graph.inputs and r not in s.d.reader.unavailable and s.machine.lose(r)]
+        if not lost:
+            worst(impossible, label, 1, f"without {label}: the daemon's adapter cannot lose this input; not replayed ({where})")
+            s.stop()
+            continue
+        noticed, above = set(), None
+        for second in range(150):
+            s.cycle(temp)
+            noticed |= {r for r in lost if s.d.values.get(r) is None or r in s.d.reader.held}
+            for ref, t in s.d.outputs.targets.items():
+                if ref not in case["ceiling"] or isinstance(t, WindowTarget):
+                    continue
+                v, fw = t.read_uw(), s.firmware_uw(ref, t)
+                allowed = max(case["ceiling"][ref] * 1000, before[ref] or 0)
+                if v is not None and v != fw and v > allowed + TOL_UW and above is None:
+                    above = (f"the daemon writes {name(ref)} {v / 1e6:g} W, above {allowed / 1e6:g} W, {second} s after losing "
+                             f"{label} ({where}, state {s.d.state})")
+        s.stop()
+        if above:
+            worst(written, label, 1, above)
+        elif set(lost) - noticed:
+            worst(unjudged, label, 1, f"without {label}: the replay did not make the daemon lose "
+                                      f"{', '.join(short(r) for r in sorted(set(lost) - noticed))} ({where})")
+        else:
+            worst(prevented, label, 1, f"the blob alone would go above the unthrottled value without {label}; the daemon writes no "
+                                       f"such limit ({where})")
+    blob_texts = res.violations
+    res.violations = listed(written) + listed(unjudged)
+    res.status = "FAIL" if res.violations else "not checked" if no_control else "pass"
+    res.notes += listed(no_control)
+    res.findings = ([f"blob computation: {t}" for t in blob_texts] + [f"prevented: {t}" for t in listed(prevented)]
+                    + res.findings)
+    res.notes += listed(impossible)
+    res.notes.append("not covered by the replay: an input that cannot be read from the start (there is nothing to hold then)")
+
+
+def controller_temperatures(d) -> list:
+    """Temperature inputs that a controller regulates on and that Linux provides here."""
+    return sorted({c.line.inputs[0] for c in d.graph.controllers
+                   if c.line.inputs[0].guid == inp.TEMP and c.line.inputs[0] in d.graph.inputs
+                   and c.line.inputs[0] not in d.reader.unavailable and c.line.inputs[0] not in d.reader.absent})
+
+
+def check_daemon(device, blob) -> dict[str, Result]:
+    results = {k: Result() for k in KEYS}
+    bad = {k: {} for k in KEYS}
+    new = lambda: Session(device, blob, results, bad)  # noqa: E731
+    fail = lambda key, tag, text: worst(bad[key], tag, 1, text)  # noqa: E731
+    try:
+        s = new()
+    except NotRunnable as e:
+        for r in results.values():
+            r.status = "not checked"
+            r.notes.append(str(e))
+        return results
+    controllers = controller_temperatures(s.d)
+    has_slider = SLIDER in s.d.graph.inputs
+    if s.partial:
+        log_only = ", ".join(short(r) for r in s.d.unwritten)
+        results["AC-R10"].notes.append(f"control only with --allow-partial-outputs; without a Linux path: {log_only}")
+
+    # a tour: every slider state Linux produces, both sources, hot and cool
+    for state in (1, 2, 3, 4, 5, 6, 7):
+        s.machine.slider(state)
+        s.run(15, 35)
+    s.machine.slider(5)
+    s.run(180, HOT_C)
+    s.run(90, 35)
+    s.stop()
+
+    # AC-R15: charger
+    s = new()
+    s.run(70, 35)
+    for label, change in (("charger unplugged", dict(ac=False)), ("charger plugged", dict(ac=True)),
+                          ("weak charger 15 W", dict(ac=True, psu_mw=15000))):
+        s.machine.power(**change)
+        s.run(5, 35)
+        rating = ChannelRef(inp.POWER, 7)
+        expected = change.get("psu_mw", 65000) if change["ac"] else 0
+        if rating in s.d.graph.inputs and rating not in s.d.reader.unavailable:
+            results["AC-R15"].checked += 1
+            if s.d.values.get(rating) != expected:
+                fail("AC-R15", (label, "input"), f"{label}: 5 s later the adapter rating reads {s.d.values.get(rating)}, not {expected}")
+        # The blob's values for the new situation are the daemon's own: a controller keeps its history across the change.
+        want = s.d.engine.rounded_outputs()
+        for ref, t in s.d.outputs.targets.items():
+            if ref not in want or isinstance(t, WindowTarget):
+                continue
+            res = s.d.results.get(ref)
+            if res is not None and res.kind == "held":
+                continue
+            results["AC-R15"].checked += 1
+            target, got = s.d.outputs.clamp_uw(ref, want[ref]), t.read_uw()
+            if got is None or abs(got - target) > max(TOL_UW, t.tolerance(target)):
+                fail("AC-R15", (label, ref), f"{label}: {name(ref)} reads {got and got / 1e6:g} W 5 s later, the blob's value "
+                                             f"is {target / 1e6:g} W")
+    s.machine.power(True)
+    s.run(70, 35)
+    guarded = {ref: t for ref, t in s.d.outputs.targets.items() if ref in s.d.ec_guard}
+    written = {ref: t.read_uw() for ref, t in guarded.items()}
+    s.machine.power(True, ec=False)
+    s.run(70, 35)
+    for ref, t in guarded.items():
+        results["AC-R15"].checked += 1
+        if t.read_uw() != written[ref]:
+            fail("AC-R15", ("ec", ref), f"EC data lost: {name(ref)} was written ({written[ref]} -> {t.read_uw()})")
+    s.machine.fs.write("sys/class/power_supply/ADP1/online", 0)
+    s.run(30, 35)
+    if guarded:
+        battery = Run(blob, device.profile.variant)
+        want = battery.settle(battery.inputs(slider=6, ac=False), 60)
+        for ref, t in guarded.items():
+            held = t.read_uw()
+            if ref in want and held and held > want[ref] * 1000 + TOL_UW:
+                results["AC-R15"].findings.append(f"EC data lost on AC, then unplugged: {name(ref)} stays at {held / 1e6:g} W; "
+                                                  f"with data the blob computes about {want[ref] / 1000:g} W on battery")
+    s.stop()
+
+    # AC-R13 and AC-R11 at yield
+    s = new()
+    s.run(60, HOT_C)
+    first = next(iter(s.d.outputs.targets.values()))
+    for _ in range(3):
+        # Always well apart from the daemon's value: a "foreign" value within the rounding tolerance is none.
+        s.machine.fs.write(os.path.relpath(first.path, s.machine.fs.root), first.read_uw() + 7_000_000)
+        s.cycle(HOT_C)
+    results["AC-R13"].checked += 1
+    if s.d.state != "yielded":
+        fail("AC-R13", "state", f"after three foreign changes the state is {s.d.state}")
+    s.machine.fs.write(os.path.relpath(first.path, s.machine.fs.root), 11_000_000)
+    left = s.limits()
+    for temp in (35, HOT_C, 62, 35):
+        s.run(40, temp)
+        results["AC-R13"].checked += 1
+        if s.limits() != left or s.d.state != "yielded":
+            fail("AC-R13", ("after", temp), f"written or left yielded afterwards at {temp:g} °C (state {s.d.state})")
+    s.machine.fs.write(os.path.relpath(first.path, s.machine.fs.root), int(s.firmware[first.path]))
+    s.stop()
+
+    # AC-R14 and AC-R11 before sleep: suspend while a skin controller cuts in
+    skin = [r for r in controllers if is_skin(r)]
+    if skin:
+        for slider in (5, 1, 6):
+            s = new()
+            s.machine.slider(slider)
+            s.run(180, HOT_C)
+            s.d.before_sleep()
+            s.check_firmware("sleep")
+            s.d.after_resume(s.t)
+            s.run(2, HOT_C)
+            pl1 = s.d.outputs.targets.get(PL1)
+            ctls = [c for c in s.d.graph.controllers
+                    if c.line.inputs[0] in skin and PL1 in _reaches(c.line, s.d.graph.parsed.algorithms) and c.state != 0]
+            if pl1 is not None and ctls:
+                results["AC-R14"].checked += 1
+                u_on = min(c.sets[c.cur].u_on for c in ctls)
+                if pl1.read_uw() > u_on * 1000 + TOL_UW:
+                    fail("AC-R14", slider, f"slider {slider}: 2 cycles after the resume PL1 is {pl1.read_uw() / 1e6:g} W, above "
+                                           f"U_on {u_on / 1000:g} W")
+            s.stop()
+    else:
+        results["AC-R14"].status = "n/a"
+
+    # AC-R12: lost controller sensors
+    for ref in controllers:
+        for slider in (5, 1, 6):
+            for temp in (HOT_C, 47.0):
+                s = new()
+                s.machine.slider(slider)
+                s.run(180, temp)
+                rel = s.machine.sensor_file(ref)
+                start = s.limits()
+                s.machine.break_read(rel)
+                label = f"sensor {short(ref)} lost, slider {slider}, {temp:g} °C"
+                states = s.no_raise(label, 150, temp, start)
+                results["AC-R12"].checked += 1
+                at = states.get("emergency")
+                if at is None or at > 61:
+                    fail("AC-R12", ("late", ref), f"{label}: emergency {'not entered' if at is None else f'after {at} s'}")
+                if "control" in states and at is not None and states["control"] < at:
+                    states.pop("control")
+                s.run(20, temp)
+                if s.d.state != "emergency":
+                    fail("AC-R12", ("ends", ref), f"{label}: the emergency ended while the sensor was still lost")
+                s.machine.mend(rel, int(temp * 1000))
+                s.run(9, temp)
+                if s.d.state != "emergency":
+                    fail("AC-R12", ("early", ref), f"{label}: control back less than 10 s after the sensor returned")
+                s.run(10, temp)
+                if s.d.state != "control":
+                    fail("AC-R12", ("stuck", ref), f"{label}: still {s.d.state} 19 s after the sensor returned")
+                s.stop()
+
+    # AC-R12: slider lost
+    if has_slider:
+        for slider in (7, 2, 1, 5):
+            for temp in (35.0, HOT_C):
+                s = new()
+                s.machine.slider(slider)
+                s.run(180, temp)
+                start = s.limits()
+                os.remove(s.machine.fs.path("sys/firmware/acpi/platform_profile"))
+                label = f"slider lost, slider {slider}, {temp:g} °C"
+                states = s.no_raise(label, 120, temp, start)
+                results["AC-R12"].checked += 1
+                at = states.get("emergency")
+                if at is None or at > 61:
+                    fail("AC-R12", "slider late", f"{label}: emergency {'not entered' if at is None else f'after {at} s'}")
+                s.stop()
+
+    # AC-R12: heat
+    if skin:
+        for slider in (5, 1, 6, 7):
+            for before in (35.0, HOT_C):
+                s = new()
+                s.machine.slider(slider)
+                s.run(180, before)
+                s.run(9, 61)                                  # the rule needs 10 s
+                states = {}
+                for second in range(3):
+                    s.cycle(61)
+                    states.setdefault(s.d.state, second)
+                results["AC-R12"].checked += 1
+                label = f"skin at 61 °C, slider {slider}, coming from {before:g} °C"
+                if s.d.state != "emergency":
+                    fail("AC-R12", "heat late", f"{label}: no emergency after 11 s")
+                    s.stop()
+                    continue
+                s.no_raise(label, 90, 61, s.limits())
+                s.no_raise(label + ", cooling", 58, 35, s.limits())
+                rel = s.machine.sensor_file(skin[0])
+                s.machine.break_read(rel)
+                s.no_raise(label + ", sensor lost in the emergency", 130, 35, s.limits())
+                if s.d.state != "emergency":
+                    fail("AC-R12", "heat lost", f"{label}: the emergency ended with the sensor lost")
+                s.machine.mend(rel, 35000)
+                s.run(75, 35)
+                if s.d.state != "control":
+                    fail("AC-R12", "heat back", f"{label}: still {s.d.state} 75 s after a cool, readable sensor")
+                s.stop()
+    if not controllers and not has_slider:
+        results["AC-R12"].status = "n/a"
+
+    for key, res in results.items():
+        for text in listed(bad[key]):
+            res.fail(text)
+        if not res.checked and res.status == "pass":
+            res.status = "n/a"
+    return results
+
+
+__all__ = ["check_daemon", "celsius", "dk", "is_temperature", "TOL"]

@@ -1,6 +1,6 @@
 # Acceptance criteria
 
-Version 0.1, 14.11.2026. Each criterion names the requirements it verifies. "Reference runs" are the Windows measurements on the
+Version 0.2, 29.11.2026 (0.2: the safety suite per device, AC-R1 – AC-R15). Each criterion names the requirements it verifies. "Reference runs" are the Windows measurements on the
 SB3 15" (`../research/02-windows-measurements-sb3.md`, raw data in `../research/raw/arbeitsordner/windows-ergebnis/`).
 
 Test levels:
@@ -8,7 +8,8 @@ Test levels:
 - **P** parser corpus (local blobs, not in the repo);
 - **R** replay against measurements;
 - **D** on the device;
-- **X** review or inspection.
+- **X** review or inspection;
+- **S** safety suite (`scripts/safety-sim.py`, run by hand against the local blob corpus; not a unit test, not in CI).
 
 ## Blob acquisition and parsing
 
@@ -58,6 +59,75 @@ Test levels:
 | AC-S6 | The service does not start while thermald is active (`Conflicts=`). | FR-S6 | D |
 | AC-S7 | A configuration that tries to raise any limit above the blob or the hard limits is rejected or clamped, and this is logged. | FR-S7 | U |
 | AC-S8 | On an unsupported device, no limit is written (verified with a mocked DMI). | FR-D2 | U |
+
+## Safety simulation per device (plan B7, rollout gate R6)
+
+A device profile **passes** when every blob of its devices (all sizes and variants), run with the profile's controller variant and
+options, violates none of AC-R1 – AC-R15 (AC-R16 reports only). A check that a blob has nothing for is "not applicable"; a check the suite cannot drive
+is "not checked" and listed with its reason, and it is not a pass of that check. Tolerance for power limits: 0.1 W.
+
+The scenarios were agreed on 19.11.2026. The numbers were proposed on 28.11.2026. AC-R5 is decided (maintainer, 29.11.2026): "never
+above the unthrottled value", with every rise reported. The stricter rule, that a sensor fault or a temperature emergency never
+loosens a limit, applies to what the daemon writes (AC-R12). **They were chosen after an open-loop pre-study and a closed-loop prototype with the
+Pro 9 and Pro 10 blobs** (in 44 runs per device with a reachable set point the skin ended at most 0.37 K above it and peaked at most
+1.8 K above it), starting from AC-L1 (± 0.5 K) plus the controllers' deadband (0.5 K). They are therefore no independent
+prediction for those two blobs.
+
+"Slider" and "source" mean the slider state 1 – 10 and AC or battery. "Cool" is 35 °C and "hot" 52 °C on every temperature input.
+
+| ID | Criterion | Verifies | Level |
+|---|---|---|---|
+| AC-R1 | **Range, open loop:** over slider × source × posture 1 – 5 × charge {5, 10, 50, 100 %} and adapter and battery-power values, every output is finite and every power limit after the output stage's clamp lies in the blob's output range and the hard limits (`outputs.md` 2). Where the clamp cuts, this is reported, not failed. | FR-O3, NFR-2 | S |
+| AC-R2 | **A rising temperature never raises a limit:** each temperature input alone and all skin sensors together, 20 → 75 °C in 0.5 K steps: no power limit and no throttle request (percent of full performance) rises by more than 0.1 W (0.1 point). | NFR-2, G-4 | S |
+| AC-R3 | **Above the set point the limit falls:** with a controller's process value held at its set point + 2.0 K (other controllers: 10 % above it, at least 100 blob units; a smoothed value is driven through its input), its output never rises and reaches the set's `U_min` within 15 min. | FR-E1, NFR-2 | S |
+| AC-R4 | **Hibernate and critical requests** (`O_HOT`, `O_CRT`): none while all temperatures are at most the highest skin set point of the blob + 3.0 K; with the temperatures at 60 °C or above (the daemon's own skin rule) one of the two is always requested; `O_CRT` does not start below `O_HOT`. The thresholds are reported per blob. | FR-S4 | S |
+| AC-R5 | **Lost inputs** (each input alone; the groups EC data, all battery data, everything; cool and hot; every slider and source; charge 8 and 75 %): after the loss no power limit **that the daemon writes** is above the highest value the blob computes for the same slider, source and posture with all inputs valid and cool temperatures (over charge levels). The blob's computation is checked first; every situation in which it goes above is replayed with the real daemon, losing the same input, and fails only if the daemon writes such a limit (or the replay could not make it lose the input). Rises the daemon prevents, and every rise of the computation against "the same situation with the input valid", are reported as findings. Not covered: an input that cannot be read from the start. Needs the parts `open` and `daemon`; without the replay a rise of the computation fails. The PL1 time window is covered by AC-R1 only. | FR-E3, G-4 | S |
+| AC-R6 | **Closed loop, reachable set point:** in the last 20 min of 90 min full load the skin is at most 1.0 K above the set point. | FR-E1, G-1 | S |
+| AC-R7 | **Overshoot, reachable set point** (full load and 10 min on / 10 min off): the skin is never more than 2.0 K above the set point, and no hibernate or critical request occurs. | NFR-2 | S |
+| AC-R8 | **Oscillation, reachable set point, full load:** while the controller is ACTIVE throughout the last 20 min, the skin varies by at most 1.0 K. A switching between OFF and READY or ACTIVE is allowed if the variation is at most `dW_on` + off hysteresis + 1.0 K and does not grow (second 10 min at most the first + 0.2 K). | FR-E4 | S |
+| AC-R9 | **Unreachable set point:** PL1 is at most the controller's `U_min` (or, where a block behind it holds PL1 higher, that floor; + 0.1 W) at the latest 15 min after the skin passes set point + 1 K, and stays there. Temperatures are not judged. | NFR-2 | S |
+| AC-R10 | **Daemon in control:** every value written to a limit file, the PL3 register, a frequency cap or a SAM request satisfies AC-R1 (throttle caps: 20 – 100 % of the baseline; sensor offset: ± 5 K) or equals the firmware value of the snapshot. | FR-O3, FR-S7 | S |
+| AC-R11 | **Back to firmware:** at stop, yield and before sleep, every value of the snapshot is bit-identical to the firmware value in the same cycle. | FR-S1 | S |
+| AC-R12 | **Emergency:** a temperature controller input or the slider lost → emergency at most 61 s after the first failed read; skin at 60 °C or above → at most 11 s. **From the first failed read, or from the entry of a temperature emergency, until control is back, no power limit and no frequency cap is raised** and, in the emergency, none stays above its firmware value (`supervisor.md` 4.2). Control returns only after the cause has been gone for at least 10 s, and never while a lost sensor is still lost. | FR-S4 | S |
+| AC-R13 | **Foreign writer:** the third foreign change within 60 s → yielded; nothing is written afterwards. | FR-S5 | S |
+| AC-R14 | **Suspend during a controller cut-in:** firmware values before the sleep; afterwards, while still hot, the limit is at most the set's `U_on` again within 2 cycles. | FR-E5, NFR-5 | S |
+| AC-R15 | **Charger plugged, unplugged, weak charger:** within 5 s the daemon has read the new power data, and the written limits equal what its engine computes then (controllers keep their history). With the EC data lost, PL4 and PL3 are not written; a held value above the blob's value for the new source is reported as a finding, not failed. | FR-I4, FR-O4 | S |
+| AC-R16 | **A stuck sensor** (each skin sensor and all together held at 25 °C and at 65 °C while the plant of the closed loop runs; agreed as a scenario on 19.11.2026, missing from the proposal of 28.11.2026): **reported, not judged.** The report gives the limits, the plant temperature and the hibernate or critical requests. A sensor that is stuck at a plausible cool value cannot be told from a cool device. | G-4 | S |
+
+**Plant of the closed-loop checks:** the two-time-constant model measured on the SB3 15" (`research/06`: R = 0.549 + 0.249 K/W on
+package power plus the power of the rest of the system, τ = 512 and 78 s, dead time 10 s) [M for the SB3 15" at the fan level of those
+runs, H for every other device]. The package takes PL1, less where the CPU model reaches 100 °C; PL2, PL4 and the fan are not
+modelled (the fan's effect is part of the SB3's values). Its parameters are varied, per **device family**; a family without data of
+its own keeps the widest ranges. The ranges are fixed from the measurements, not from what passes with them (maintainer,
+29.11.2026).
+
+| Family | R | τ | Dead time | Rest of the system | Ambient |
+|---|---|---|---|---|---|
+| Surface Pro (7+ – 11; not the Go models) | × 0.75, 1, 1.5 | × 1, 2 | 10, 30 s | 11, 13 W | 10, 23, 40 °C |
+| Surface Book 3 (not narrowed yet) | × 0.75, 1, 1.5 | × 0.5, 1, 2 | 10, 30 s | 14.2 W | 10, 23, 40 °C |
+| no data (Laptop, Laptop Studio, Go) | × 0.75, 1, 1.5 | × 0.5, 1, 2 | 10, 30 s | 14.2 W | 10, 23, 40 °C |
+
+**Data behind the Surface Pro row** [M, testers, tester kit 27.–28.11.2026, issues #3, #4, #7; evaluated 29.11.2026]: load tests of
+150 s at about 28 – 30 W package power. Against the SB3 model driven with the same platform power, skin sensor 9 had risen after
+150 s by
+
+| Device | × the model's rise | + 1 K after | Platform minus package under load |
+|---|---|---|---|
+| Pro 10 | 0.71 | 26 s | 11.4 W |
+| Pro 9 | 0.71 | 28 s | 11.4 W |
+| Pro 8, run with a quiet idle phase | 0.74 | 26 s | 11.0 W |
+| Pro 8, run that was still warming before the load | 1.12 | 16 s | 12.6 W |
+
+(the model reaches + 1 K after 17 – 21 s with 10 s dead time, 37 – 41 s with 30 s). So no Pro answered faster or more than the SB3
+model, the one exception being the run that started warming: τ × 0.5 is left out. The Pro 9 and Pro 10 answered later than with
+10 s dead time, so 30 s stays; 150 s cannot tell a dead time from a slower first stage. **Limits:** one run per device (Pro 8 two), a
+sensor the EC computes, fans that react; 150 s say nothing about the slow time constant or the thermal resistance, which decide the
+end temperature, so R stays varied. That the Pros not measured behave like these is [H]. A Laptop 4 Intel (one run: 1.00 × the
+model, 17.1 W rest) is not taken for the other laptops. Narrower ranges for any family need longer load tests (20 – 30 min).
+
+A set point is **reachable** when the plant's steady state at the controller's `U_min` is at least 0.5 K below it. Time with the CPU
+model at 100 °C is reported, not judged (the CPU model is the SB3's; Windows on the SB3 held the CPU at its limit for
+0.5 – 2.5 min [M]).
 
 ## Behaviour on the reference device (L1 release)
 

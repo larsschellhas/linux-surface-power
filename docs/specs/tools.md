@@ -61,3 +61,21 @@ The tester kit (`tester-kit.md`) runs this report as one part of its snapshot.
   evaluation along the procedure of `CLAUDE.md`: stages, profile, the blob found by its hash in the local corpus (else it stops there), firmware state,
   changes seen, the tester's computed limits against our replay, the blob's limits per slider state, the module comparison recomputed from the raw
   registers, the kernel registry changes the controller's answers give evidence for (D9–D11), proposed `kit-evidence.toml` entries, and the manual steps that remain.
+
+## Safety suite (plan B7, gate R6)
+`python3 -I scripts/safety-sim.py [--profile NAME ...] [--only open,loop,daemon] [--quick] [--jobs N] [--out FILE]` (no root, run by
+hand, not part of the unit tests, not in CI): every profile with every blob of its devices through the criteria AC-R1 – AC-R16 of
+`../requirements/acceptance-criteria.md`. Exit code 0 only if every selected profile passes. A report quotes values computed from
+device blobs: write it to a git-ignored place (`docs/research/raw/`).
+- **Needs** the local blob corpus (git-ignored); the assignment of driver packages to profiles is the table of
+  `scripts/device-docs.py`. A profile without a blob is listed and fails the run.
+- **Parts:** `open` (AC-R1 – R5: engine and the clamp of the output stage), `loop` (AC-R6 – R9 and the report R16: engine and the
+  plant), `daemon` (AC-R10 – R15: the real daemon in control on a fake machine, `scripts/safetysim/machine.py`, built on the fake
+  sysfs of the unit tests). A run of only some parts, or with `--quick`, is not a full result.
+- **Safety of the run:** a Python audit hook (`scripts/safetysim/sandbox.py`) stops the run at any attempt to start a process, load a
+  library, send an ioctl, open a socket, or open anything below `/sys`, `/dev`, `/proc`, `/run`, `/etc`, `/var`, `/boot` or
+  `/usr/local`, and at any write outside the run's temporary directory. It tests itself before the first check. The thermal actions of
+  the daemon under test are recorded instead of run.
+- **Limits of the suite:** the fake machine provides every Linux source the daemon knows, so a missing kernel node (DV-10) is not
+  seen here; the firmware values are those of the Pro 10 and Pro 9 testers, for other devices the Pro 9's [H]; the plant is the
+  SB3's model with ranges per device family (Surface Pro from tester load tests; the others wide) [H]; fan and charging effects, dGPU and NVML are not modelled.
