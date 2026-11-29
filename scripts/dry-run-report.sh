@@ -7,11 +7,15 @@ show() { systemctl show -p "$1" --value "$U"; }
 
 since=$(show ActiveEnterTimestamp)
 mono=$(show ActiveEnterTimestampMonotonic)
-now=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1)
 cpu_ns=$(show CPUUsageNSec)
+# Match systemd's CLOCK_MONOTONIC timestamp so suspend time is excluded.
+now=$(python3 -c 'from time import monotonic_ns; print(monotonic_ns() // 1000)')
 echo "== $U: $(show ActiveState)/$(show SubState) since $since, restarts $(show NRestarts)"
-if [ -n "$mono" ] && [ "$mono" -gt 0 ] && [ "$cpu_ns" != "[not set]" ]; then
-    awk -v c="$cpu_ns" -v s="$((now - mono / 1000000))" 'BEGIN { printf "   CPU %.0f s in %.1f h = %.3f %% of one core\n", c / 1e9, s / 3600, 100 * c / 1e9 / s }'
+if [ -n "$mono" ] && [ -n "$now" ] && [ "$mono" -gt 0 ] && [ "$now" -gt "$mono" ] && [ -n "$cpu_ns" ] && [ "$cpu_ns" != "[not set]" ]; then
+    awk -v c="$cpu_ns" -v us="$((now - mono))" 'BEGIN {
+        s = us / 1e6
+        printf "   CPU %.0f s in %.1f h = %.3f %% of one core\n", c / 1e9, s / 3600, 100 * c / 1e9 / s
+    }'
 fi
 mem=$(show MemoryCurrent); peak=$(show MemoryPeak)
 awk -v m="$mem" -v p="$peak" 'BEGIN { printf "   memory now %.1f MB, peak %.1f MB\n", m / 1048576, p / 1048576 }'
