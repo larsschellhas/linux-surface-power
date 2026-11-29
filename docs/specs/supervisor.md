@@ -1,6 +1,6 @@
 # Spec: supervisor
 
-Version 0.3, 26.11.2026 (0.3: section 7, the restore before sleep is waited for, B16; 0.2: absent inputs, 2.5 and 4.1, work package B13). Implements FR-D1 – FR-D3, FR-S1 – FR-S7, FR-M4, NFR-5. Tests: AC-S1 – AC-S8. Markers as in `blob-format.md`.
+Version 0.5, 29.11.2026 (0.5: section 4.2, an emergency only lowers limits; `yielded` stays `yielded`; a temperature emergency recovers on readings only; 0.4: section 4, held sensor values, `inputs.md` 7.1; 0.3: section 7, the restore before sleep is waited for, B16; 0.2: absent inputs, 2.5 and 4.1, work package B13). Implements FR-D1 – FR-D3, FR-S1 – FR-S7, FR-M4, NFR-5. Tests: AC-S1 – AC-S8. Markers as in `blob-format.md`.
 It takes over the proven parts of the prototype service (`../research/06-prototype-and-related-work.md`).
 
 ## 1. States
@@ -21,8 +21,8 @@ start ─► detect ─► (unsupported) ─► idle (no writes, exit 0)
 ```
 - **control:** engine outputs are written through the output stage.
 - **dry-run:** everything is computed and logged; nothing is written (FR-M4).
-- **emergency:** firmware values are written; the engine keeps running, so that recovery is possible.
-- **yielded:** firmware values are written once, then nothing more until restart. The engine keeps running for the status file.
+- **emergency:** limits are only lowered, never raised (4.2); the engine keeps running, so that recovery is possible.
+- **yielded:** firmware values are written once, then nothing more until restart, also when an emergency rule triggers. The engine keeps running for the status file.
 
 ## 2. Device detection (FR-D1 – FR-D3)
 1. **DMI:** `sys_vendor == "Microsoft Corporation"`; the product name and SKU come from `/sys/class/dmi/id`.
@@ -74,7 +74,8 @@ start ─► detect ─► (unsupported) ─► idle (no writes, exit 0)
   - on normal exit;
   - on any unhandled exception;
   - on `PrepareForSleep(true)`;
-  - on entering emergency or yielded.
+  - on entering yielded;
+  - on entering emergency only the fan frames (4.2).
 
   Order: time window before PL1. Only values that differ are written. The fan frames are always sent (nothing can be compared),
   once, and then dropped from the snapshot; the daemon sends everything again on the first cycle after a resume or after the emergency ends.
@@ -88,9 +89,15 @@ These do not depend on the blob. They are generous, so that Windows-parity behav
 |---|---|---|
 | Skin hot | any SAM skin channel the blob uses as a controller input ≥ 60 °C for 10 s | below 55 °C for 60 s |
 | CPU hot | package temperature ≥ 105 °C for 10 s (TjMax is 100 °C on the SB3; the hardware already throttles there) | below 95 °C for 60 s |
-| Core inputs lost | a controller input or the slider stays invalid for 60 s while its source is present. Inputs this system does not provide from the start and absent inputs (4.1) do not count; their controllers stay OFF and the blob runs on its block defaults. An absent input that reaches a written limit counts as lost | valid again for 10 s, or the input becomes absent |
+| Core inputs lost | a controller input or the slider stays invalid or held for 60 s while its source is present. A held value (`inputs.md` 7.1, 7.2: the last value of a temperature sensor or of the power mode that cannot be read) counts like an invalid one. Inputs this system does not provide from the start and absent inputs (4.1) do not count; their controllers stay OFF and the blob runs on its block defaults. An absent input that reaches a written limit counts as lost | valid and not held again for 10 s, or the input becomes absent |
 
-In emergency, firmware values are written and the engine keeps running in dry-run. The skin channels are the process values of
+A held value can start the skin or CPU rule but never ends it: neither recovers while one of its sensors is held.
+
+A temperature rule recovers only on readings: not while a core input is invalid or held, and the CPU rule not without a CPU
+temperature (since 29.11.2026; before, a skin sensor that failed during a heat emergency ended it after 60 s, and the daemon wrote
+released limits for one cycle [M, fake sysfs]).
+
+The engine keeps running in an emergency. The skin channels are the process values of
 the blob's controllers that are temperatures; the CPU channel is the `coretemp` package temperature.
 
 ### 4.1 Absent inputs (B13) [C Windows client lifetime, D Linux rule]
@@ -99,7 +106,7 @@ below the base hub) exist only while the base is attached. Windows removes the b
 offline and the blob runs on its block defaults; there is no device-wide fallback in the SMF core [C, raw note `b13-basis-sensoren-2026-11-24.md` 2, 12].
 - **Absent:** a base channel the blob reads whose source device is not present. It is invalid (block defaults: controller OFF with `U_off`, window comparator 1, min
   over the remaining nodes) and does not count for "core inputs lost". The transition is logged once; `status.json` lists it as `inputs_absent`.
-- **Lost:** a channel whose source device is present but whose reads fail (e.g. `EIO`). It counts as before (60 s, then emergency).
+- **Lost:** a channel whose source device is present but whose reads fail (e.g. `EIO`). It keeps its last value for 60 s (`inputs.md` 7.1) and counts from the first failed read (60 s, then emergency).
 - **Look-up:** the input adapter looks a missing or vanished base source up again, at most every 5 s, and takes only a `surface_thermal` device with SSAM category `03`
   and target `02`; the kernel may give the re-created device another hwmon index and the old index to another device (7.3.6-1-surface: `hwmon5` → `hwmon11`, `hwmon5`
   then a fan [M, 24.11.2026]). A source that is back is read at once; the transition is logged once.
@@ -108,10 +115,46 @@ offline and the blob runs on its block defaults; there is no device-wide fallbac
 - **Not used:** the posture (3 = no valid form factor) as a criterion: on 19.11.2026 it was 3 for one second while the sensors stayed missing [M].
 - Only the SB3 13" and 15" blobs of the corpus read base channels [C, 24.11.2026]. Tested on a fake sysfs (`tests/test_base_detach.py`) and with a real detach on the SB3 15" 25.11.2026 (7.3.6-1-surface, daemon in control, raw `b13-messung-2026-11/results/b13-check-20261125-0959.txt`): 605/609 absent at 10:00:17, back at 10:00:41 under `hwmon8`, 90 of 90 samples in control, no emergency [M].
 
+### 4.2 The emergency only lowers [D, maintainer 29.11.2026]
+Writing the firmware values on entry, as before, could raise limits when it was hot: on the fake sysfs a skin emergency took PL1
+from 8.5 W back to a firmware 28 W [M], and it also removed frequency caps and the dGPU clock cap. Now, for an emergency that
+starts from `control` (a dry-run writes nothing):
+- **Power limits** (PL1, PL2, PL4, psys, PL3) and the **PL1 window** (shorter counts as lower): each cycle a target goes to the
+  lowest of the value it reached earlier in this emergency, the value in force, the firmware value of the snapshot and the blob's
+  value. It is written only when it reads above that, so nothing is ever raised; a lower value of another writer stays, a higher
+  one is taken back.
+  - The blob's value counts in every emergency. With a lost sensor the blob runs on its block defaults, which can only lower here;
+    its other controllers go on working. For a held channel (PL4, PL3 without EC data, `outputs.md` 3.1) the blob's value does not
+    count.
+  - **No firmware value:** none in the snapshot, 0 (the SB3's PL4), or a value of an MMIO copy that the firmware had switched off
+    (`kernel-mmio-daemon.md`; the MSR copy stays at its snapshot value and in force). Nor does such a disabled copy count as "in
+    force" after the restore before a sleep; the daemon switches it on again with the lowered values.
+- **Frequency caps** (throttle requests): never above the cap in force or one reached earlier in this emergency; a request that
+  ends does not release the cap.
+- **dGPU clock cap:** it stays. The stand-in goes on regulating to the lowest target seen from the entry on.
+- **Fans and sensor offsets:** their neutral frames are sent on entry, as before: the EC controls the fans [H for the meaning of
+  the neutral frames, `outputs.md` 9.5].
+- **Thermal actions** stay armed.
+- **End:** back to `control` the blob's values apply again at once. A controller restarts there as after a resume, so a limit can
+  be higher than it was before the fault (for example the set's `U_on`).
+- **Firmware values** are restored as before at stop, on an error, on yield and before a sleep (FR-S1), also out of an emergency;
+  after the resume the emergency lowers again to what it had reached.
+- **Limitation:** an input without a held value that is lost (battery readings, EC data, brightness, lid) is invalid at once; the
+  blob's block default applies, without an emergency unless it is a controller input of a temperature or the slider, which are held
+  (`inputs.md` 7.1, 7.2). A controller on the battery current is released this way. Absent inputs (4.1) give block defaults too.
+- **Windows:** no device-wide fallback was found in the SB3 core [C, string search only]. The rule is ours (DS-2).
+- **Tests:** `tests/test_emergency_lower.py` on a fake sysfs. Not run on a device.
+  EL-1 hot skin: stays and goes on lowering; stop restores. EL-2 a limit above the firmware value comes down to it. EL-3 cooling
+  raises nothing before control is back. EL-4 a new emergency has no memory of the last. EL-5 a lost sensor never loosens. EL-6 a
+  sensor lost during a heat emergency does not end it. EL-7 sleep restores, the ceiling stays. EL-8 foreign raise taken back,
+  foreign cut left. EL-9 yielded stays. EL-10 dry-run writes nothing. EL-11 disabled MMIO copy. EL-12 held and PL3 targets, a
+  firmware value of 0. EL-13 frequency caps. The dGPU cap: `tests/test_daemon.py`.
+
 ## 5. Foreign changes (FR-S5)
 - **Detection:** before each write cycle, the output stage compares each owned target with the last value it wrote or read back. A difference beyond the hardware rounding (PL1/PL2/psys: 0.2 W) is a foreign change. A changed PL1 time window is one too.
 - **First two changes within 60 s:** logged, then the own value is written again.
 - **Third change within 60 s:** the supervisor yields. It restores firmware values once, writes nothing more, logs it and shows it in the status file.
+- Foreign changes are counted in `control` only. In an emergency a higher value of another writer is taken back and a lower one left (4.2).
 - On the MMIO path the MMIO zone's `enabled` (where the daemon set it) and the MSR copy left at its snapshot value count as owned targets too (`kernel-mmio-daemon.md` 10).
 
 ## 6. Device profiles (FR-D3)
@@ -144,7 +187,7 @@ The reference implementation uses only the Python standard library, so it does n
 - **Before sleep:** `SIGUSR2` (logind `PrepareForSleep(true)` in a later version) → restore the firmware values, pause the loop, confirm it in the status file.
 - **After resume:** `SIGUSR1` →
   1. `engine.reset()`;
-  2. request EC data (`inputs.md` 6);
+  2. forget held and last sensor values (`inputs.md` 7.1), request EC data (`inputs.md` 6);
   3. a fresh energy reference for power readings;
   4. continue.
 - **The dGPU is not touched before sleep (26.11.2026):** the sleep hook runs after `nvidia-suspend.service`, where a call to the NVIDIA

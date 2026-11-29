@@ -1,6 +1,6 @@
 # Spec: output adapters
 
-Version 0.2, 26.11.2026 (0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
+Version 0.3, 29.11.2026 (0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
 
 ## 1. Single write path (NFR-2)
 All limit writes go through one function, `OutputStage.apply(values)`, where `values` maps a channel to its rounded engine value (`engine.md` 6). For each channel it does:
@@ -106,7 +106,7 @@ The powercap value `constraint_*_max_power_uw` is **not** used as a bound. On th
 - Windows: the Intel SoC client writes it into bits 23:17 of the PL1 register, rounded up to 4 steps per octave (`../research/12-remaining-outputs.md` 2.1).
 - Linux: `OutputStage` target `pl1_window` on `package-0/long_term`'s `constraint_0_time_window_us`. The blob's ms become µs, are clamped to 1.0-112 s and
   rounded up to the same 28 steps (1.0 s, 1.25 s, ... 112 s), so 30 000 ms gives 32 s as on Windows. Written on change only, read back; the read-back
-  may be coarser, so a foreign change needs a difference above 15 %. The file is in the snapshot (restored on exit, emergency, yield) and the output is
+  may be coarser, so a foreign change needs a difference above 15 %. The file is in the snapshot (restored on exit and yield; in an emergency only lowered, `supervisor.md` 4.2) and the output is
   log-only where the file is missing. Dry-run computes the value and writes nothing.
 
 ### 3.1 Holding PL4 and PL3 while their EC inputs are invalid [D]
@@ -160,7 +160,8 @@ while no Windows state in the SB3 blob allows more than 50 W.
   - If `T` is at least the GPU's own default power limit, the cap is released.
 - **Release:** the cap is removed when:
   - the daemon stops;
-  - it enters emergency or yields (not before a system sleep, `supervisor.md` 7);
+  - it yields (not before a system sleep, `supervisor.md` 7). In an emergency the cap stays and the stand-in regulates to the
+    lowest target seen from the entry on (`supervisor.md` 4.2);
   - the profile option is off;
   - the target is invalid.
   The original state (no cap) is the firmware value.
@@ -222,9 +223,9 @@ With `outputs.dgpu_clock_cap_dry_run = true` (and `dgpu_clock_cap` off) the stan
 - **Combining:** requests on the same target combine by the minimum. `/62` applies to every cpufreq policy; with a per-CPU or per-cluster request the lower value wins. A target without any request in a cycle is not touched.
 - **Rate limit:** a new cap is written only if it differs from the current value by at least 2 % of the maximum frequency, or if it is the baseline (release). The blob changes these outputs every few seconds at most, but several steps of 1 % are of no use.
 - **Failures:** a write error (not "file gone", which is a CPU that went offline and is retried) turns that target log-only for the rest of the run, with one message. In dry-run the cap is computed and published as `would` in the status file, and nothing is written. The target must exist before the output counts as written (FR-O7).
-- **Snapshot and restore:** the `scaling_max_freq` files of all policies and the GPU file are in the snapshot. They are restored on exit, crash (`reset` tool and predecessor snapshot), sleep, emergency and yield. Restoring to the baseline in an emergency leaves the protection to the firmware, as for the power limits (`supervisor.md` 4).
+- **Snapshot and restore:** the `scaling_max_freq` files of all policies and the GPU file are in the snapshot. They are restored on exit, crash (`reset` tool and predecessor snapshot), sleep and yield. In an emergency a cap is only tightened (`supervisor.md` 4.2), as for the power limits.
 - **Other writers (conflict):** `scaling_max_freq` and the GPU maximum are also written by users (`cpupower frequency-set -u`, `echo`), TLP and some desktop tools. thermald and power-profiles-daemon mostly limit through the cpufreq cooling device or `energy_performance_preference`, which does not touch `scaling_max_freq`, but they can change the effective maximum all the same. The daemon does not see such limits [H]. It detects a change of its own files: it logs a warning, writes its cap again, and three changes within 60 s make it yield like for power limits (`supervisor.md` 5). thermald is already refused at start (FR-S6).
-- **Status:** `status.json` shows the target of a throttle output as `cpufreq cap`, `GPU freq cap` (with ` (dry-run)` in dry-run, `firmware` in emergency, yielded and paused) or `no Linux path`. The list `throttle` gives, per target, the file, baseline, current value and the dry-run value. `surface-power-report` prints `writable (cpufreq cap)`, `writable (GPU freq cap)` or `no Linux path (logged only)`.
+- **Status:** `status.json` shows the target of a throttle output as `cpufreq cap`, `GPU freq cap` (with ` (dry-run)` in dry-run, `firmware` in yielded and paused, `cpufreq cap (emergency: only lowered)` in an emergency) or `no Linux path`. The list `throttle` gives, per target, the file, baseline, current value and the dry-run value. `surface-power-report` prints `writable (cpufreq cap)`, `writable (GPU freq cap)` or `no Linux path (logged only)`.
 - **Not verified:** no device in our corpus with a `9BBB8910` output other than the Intel `/62` is available to us. The SB3 15" blob has none. The cpufreq mechanism itself is the same on the SB3, so `scripts/throttle-test.py` checks the write path, the restore and the effective frequency there and on any other device (the tester needs root and stops the daemon first).
 
 ## 9. Fan and charging outputs (`B620798F`) [C for the commands, H for their effect]

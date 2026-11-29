@@ -86,6 +86,9 @@ def is_base_channel(ref: ChannelRef) -> bool:
 # Errors that mean "the device is gone" (absent), not "the read failed" (lost), spec supervisor 4.1.
 GONE = (errno.ENOENT, errno.ENODEV, errno.ENXIO)
 RELOOKUP_MS = 5000                     # a missing base source is looked for again at most this often
+# How long a sensor that cannot be read keeps its last value (spec inputs 7.1). The emergency rule "core inputs lost" counts a
+# held value as lost, so its 60 s end together with this.
+SENSOR_HOLD_MS = 60000
 
 
 def _device_id(hwmon_dir: str) -> str:
@@ -98,7 +101,10 @@ class HwmonTemperatures(Source):
 
     The base sensors are looked up again when their device disappears or is missing (spec supervisor 4.1): at most every 5 s, with the
     name and the SSAM target of the device checked, because the kernel can give the re-created device another hwmon index and the old
-    index to another device (7.3.6-1-surface: base thermal hwmon5 -> hwmon11, hwmon5 then a fan [M, 24.11.2026])."""
+    index to another device (7.3.6-1-surface: base thermal hwmon5 -> hwmon11, hwmon5 then a fan [M, 24.11.2026]).
+
+    A sensor whose source is there but cannot be read keeps its last value for SENSOR_HOLD_MS and is listed in `held` meanwhile
+    (spec inputs 7.1); after that it is invalid. A sensor whose source is gone (absent) is invalid at once."""
 
     def __init__(self, root: str = "/"):
         self.root = root
@@ -109,6 +115,46 @@ class HwmonTemperatures(Source):
         self.absent_now: set[ChannelRef] = set()
         self.events: list[tuple[str, str]] = []
         self.next_lookup_ms = 0
+        self.last: dict[ChannelRef, float] = {}            # last value read from each channel's present source
+        self.failing_since: dict[ChannelRef, int] = {}
+        self.held: set[ChannelRef] = set()                 # channels whose value of the last read() is a held one
+        self.hold_logged_ms: dict[ChannelRef, int] = {}
+
+    def reset_hold(self) -> None:
+        """No value from before this point is held any more (resume)."""
+        self.last.clear()
+        self.failing_since.clear()
+        self.held = set()
+
+    def _forget(self, ref: ChannelRef) -> None:
+        """The source of `ref` is gone: its last value says nothing about the next one."""
+        self.last.pop(ref, None)
+        self.failing_since.pop(ref, None)
+
+    def _hold(self, out: dict[ChannelRef, float | None], now_ms: int) -> None:
+        """Replace failed reads in `out` by the last value while the hold lasts (spec inputs 7.1)."""
+        held = set()
+        for ref, v in out.items():
+            if v is not None:
+                self.last[ref] = v
+                self.failing_since.pop(ref, None)
+                continue
+            if ref in self.absent_now or ref not in self.last:
+                continue
+            since = self.failing_since.setdefault(ref, now_ms)
+            if now_ms - since < SENSOR_HOLD_MS:
+                out[ref] = self.last[ref]
+                held.add(ref)
+                # A sensor that fails every other second must not fill the journal.
+                if now_ms - self.hold_logged_ms.get(ref, -SENSOR_HOLD_MS) >= SENSOR_HOLD_MS:
+                    self.hold_logged_ms[ref] = now_ms
+                    self.events.append(("warning", f"input {ref} cannot be read: holding its last value "
+                                                   f"({(self.last[ref] - ZERO_C) / 10:.1f} °C) for up to {SENSOR_HOLD_MS // 1000} s "
+                                                   "(spec inputs 7.1)"))
+            else:
+                self._forget(ref)
+                self.events.append(("warning", f"input {ref} still cannot be read after {SENSOR_HOLD_MS // 1000} s: invalid now"))
+        self.held = held
 
     def _resolve(self) -> tuple[dict[ChannelRef, str], dict[str, str]]:
         """All channels and, for the base, the hwmon directory -> device id it was found with."""
@@ -161,6 +207,8 @@ class HwmonTemperatures(Source):
         for d, dev in list(self.devices.items()):
             # Same index, other device: the base was taken off and the index given to another device.
             if _read(os.path.join(d, "name")) != "surface_thermal" or _device_id(d) != dev:
+                for r in [r for r, p in self.paths.items() if is_base_channel(r) and os.path.dirname(p) == d]:
+                    self._forget(r)
                 self._drop_base(d)
                 stale = True
         out = {}
@@ -172,6 +220,7 @@ class HwmonTemperatures(Source):
                 out[ref] = None
                 if is_base_channel(ref) and e.errno in GONE:
                     del self.paths[ref]
+                    self._forget(ref)
                     stale = True
             except ValueError:
                 out[ref] = None
@@ -186,6 +235,7 @@ class HwmonTemperatures(Source):
         absent = {r for r in self.wanted_base if r not in self.paths}
         for r in absent:
             out[r] = None
+            self._forget(r)
         if absent != self.absent_now:
             gone, back = sorted(absent - self.absent_now), sorted(self.absent_now - absent)
             if gone:
@@ -195,6 +245,7 @@ class HwmonTemperatures(Source):
                 where = sorted({os.path.basename(os.path.dirname(self.paths[r])) for r in back})
                 self.events.append(("notice", f"input {', '.join(map(str, back))} back ({', '.join(where)})"))
             self.absent_now = absent
+        self._hold(out, now_ms)
         return out
 
     def drain_events(self) -> list[tuple[str, str]]:
@@ -248,6 +299,14 @@ def platform_profile(root: str) -> tuple[str | None, str]:
 
 
 class SliderState(Source):
+    """The slider state from the platform profile and the power source (spec inputs 3).
+
+    Each of the two keeps its last good value for SENSOR_HOLD_MS when it cannot be read, or when the profile has a name without
+    a slider state (spec inputs 7.2). They are held separately: while the profile is held, unplugging is still followed.
+    `profile` and `ac` are the values in use, held ones included; `held` names the channel while one of them is held."""
+
+    PARTS = {"profile": "the platform profile", "ac": "the power source"}
+
     def __init__(self, root: str = "/"):
         self.root = root
         self.ref = ChannelRef(SYSTEM, 1)
@@ -255,14 +314,58 @@ class SliderState(Source):
         self.profile: str | None = None
         self.profile_source = ""
         self.ac: bool | None = None
+        self.held: set[ChannelRef] = set()
+        self.last: dict[str, object] = {}
+        self.failing_since: dict[str, int] = {}
+        self.hold_logged_ms: dict[str, int] = {}
+        self.events: list[tuple[str, str]] = []
+
+    def reset_hold(self) -> None:
+        """No value from before this point is held any more (resume)."""
+        self.last.clear()
+        self.failing_since.clear()
+        self.held = set()
+
+    def _part(self, part: str, value, now_ms: int) -> tuple[object, bool]:
+        """(the value in use, whether it is a held one)."""
+        if value is not None:
+            self.last[part] = value
+            self.failing_since.pop(part, None)
+            return value, False
+        if part not in self.last:
+            return None, False
+        since = self.failing_since.setdefault(part, now_ms)
+        what = self.PARTS[part]
+        if now_ms - since < SENSOR_HOLD_MS:
+            if now_ms - self.hold_logged_ms.get(part, -SENSOR_HOLD_MS) >= SENSOR_HOLD_MS:
+                self.hold_logged_ms[part] = now_ms
+                self.events.append(("warning", f"input {self.ref}: {what} cannot be read: holding its last value for up to "
+                                               f"{SENSOR_HOLD_MS // 1000} s (spec inputs 7.2)"))
+            return self.last[part], True
+        del self.last[part]
+        self.failing_since.pop(part, None)
+        self.events.append(("warning", f"input {self.ref}: {what} still cannot be read after {SENSOR_HOLD_MS // 1000} s: "
+                                       "invalid now"))
+        return None, False
 
     def read(self, now_ms):
-        self.profile, self.profile_source = platform_profile(self.root)
-        self.ac = _ac_online(self.root)
-        pair = SLIDER_MAP.get(self.profile or "")
-        if pair is None or self.ac is None:
+        profile, source = platform_profile(self.root)
+        if profile not in SLIDER_MAP:
+            profile = None
+        self.profile, held_profile = self._part("profile", profile, now_ms)
+        if not held_profile:
+            self.profile_source = source
+        self.ac, held_ac = self._part("ac", _ac_online(self.root), now_ms)
+        valid = self.profile is not None and self.ac is not None
+        self.held = {self.ref} if valid and (held_profile or held_ac) else set()
+        if not valid:
             return {self.ref: None}
+        pair = SLIDER_MAP[self.profile]
         return {self.ref: pair[0] if self.ac else pair[1]}
+
+    def drain_events(self) -> list[tuple[str, str]]:
+        out, self.events = self.events, []
+        return out
 
 
 class Batteries(Source):
@@ -1005,6 +1108,17 @@ class InputReader:
     def absent(self) -> set[ChannelRef]:
         """Channels whose source device is not present now (spec supervisor 4.1); they are invalid, but not lost."""
         return set().union(*(getattr(s, "absent_now", set()) for s in self.sources)) & self.wanted
+
+    @property
+    def held(self) -> set[ChannelRef]:
+        """Channels whose last value is held because their sensor cannot be read (spec inputs 7.1). The engine gets the held
+        value; the supervisor counts them as lost."""
+        return set().union(*(getattr(s, "held", set()) for s in self.sources)) & self.wanted
+
+    def reset_hold(self) -> None:
+        for s in self.sources:
+            if hasattr(s, "reset_hold"):
+                s.reset_hold()
 
     def drain_events(self) -> list[tuple[str, str]]:
         out = []

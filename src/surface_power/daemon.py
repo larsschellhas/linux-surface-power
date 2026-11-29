@@ -3,7 +3,7 @@
 States:
     control    engine outputs are written through the output stage
     dry-run    everything is computed and logged, nothing is written (untested devices, --dry-run)
-    emergency  firmware values are written once; the engine keeps running so that recovery is possible
+    emergency  limits are only lowered, never raised (spec supervisor 4.2); the fans go back to the EC; the engine keeps running
     yielded    another process changes our limits: firmware values once, then hands off until restart
     paused     between "before sleep" and "after resume"
 
@@ -152,6 +152,8 @@ class Daemon:
             self.log("warning", "blob has unsupported blocks on an output path; dry-run only")
             self.mode = "dry-run"
         self.state = self.mode
+        self.emergency_writes = False         # an emergency that started from control: limits are lowered (supervisor 4.2)
+        self.dgpu_ceiling_w: float | None = None
 
         # Inputs.
         transport = _NoTransport() if args.no_ec else ec_transport
@@ -525,7 +527,8 @@ class Daemon:
         counting = {r for r in now_absent if self.absent_reach.get(r)}
         refs += sorted(counting)
         absent = set(self.reader.unavailable) | (now_absent - counting)
-        return any(self.values.get(r) is None for r in refs
+        held = self.reader.held                       # a held value (spec inputs 7.1) is a lost input to this rule
+        return any(self.values.get(r) is None or r in held for r in refs
                    if r.guid not in (inp.POWER, INTERNAL_NODE) and r not in absent)
 
     def _enter(self, state: str, reason: str) -> None:
@@ -533,15 +536,29 @@ class Daemon:
             return
         prio = "warning" if state in ("emergency", "yielded") else "notice"
         self.log(prio, f"state {self.state} -> {state}: {reason}")
-        if state in ("emergency", "yielded", "paused") and self.state == "control" and self.snapshot:
+        errors = []
+        if state == "emergency" and self.state == "control" and self.snapshot:
+            # Not the firmware values: they can be above what is in force now. Limits are only lowered from here (4.2).
+            self.emergency_writes = True
+            self.outputs.begin_emergency()
+            self.throttle.begin_emergency()
+            self.dgpu_ceiling_w = self.dgpu.target if self.dgpu else None
+            errors = self.snapshot.restore_fans()
+            self.fan.forget()
+            self.prochot.forget()
+            self.log("notice", "emergency: limits are only lowered, never raised, until control is back; the fans are the EC's")
+        elif (state in ("yielded", "paused") and self.snapshot
+              and (self.state == "control" or (self.state == "emergency" and self.emergency_writes))):
             errors = self.snapshot.restore()
             self.outputs.forget()
             self.throttle.forget()
             self.fan.forget()
             self.prochot.forget()
-            for e in errors:
-                self.log("error", f"restore failed: {e}")
             self._residual_clamp()
+        if state in ("control", "dry-run", "yielded"):
+            self.emergency_writes = False
+        for e in errors:
+            self.log("error", f"restore failed: {e}")
         self.state = state
 
     def _log_changes(self) -> None:
@@ -578,8 +595,8 @@ class Daemon:
         runs = self.sched.step(now_ms, self.values)
         rounded = self.engine.rounded_outputs()
 
-        reason = self.guard.check(now_ms, self.values, self._core_invalid())
-        if reason:
+        reason = self.guard.check(now_ms, self.values, self._core_invalid(), self.reader.held)
+        if reason and self.state != "yielded":          # yielded: hands off until restart, also when it gets hot
             self._enter("emergency", reason)
         elif self.state == "emergency" and not self.guard.emergency:
             self._enter(self.mode, "emergency condition cleared")
@@ -613,18 +630,22 @@ class Daemon:
                 if self.foreign.record(now_ms):
                     self._enter("yielded", "three foreign changes within 60 s")
         hold = frozenset(out for out, refs in self.ec_guard.items() if any(self.values.get(r) is None for r in refs))
-        stage = self.outputs if self.state == "control" else self.preview
+        lowering = self.state == "emergency" and self.emergency_writes
+        stage = self.outputs if self.state == "control" or lowering else self.preview
         try:
             if self.state == "control" and self.pl_path.kind == "mmio" and not self.msr_copy_checked:
                 self._msr_copy_back()
-            self.results = stage.apply(rounded, hold)
+            self.results = stage.lower(rounded, hold, self.snapshot.values) if lowering else stage.apply(rounded, hold)
         except PathFailure as e:
             self._path_failed(e)
             raise
         for prio, text in stage.drain_events():
             self.log(prio, text)
         self._check_mmio(now_ms)
-        self.results.update((self.throttle if self.state == "control" else self.throttle_preview).apply(rounded, hold))
+        if lowering:
+            self.results.update(self.throttle.lower(rounded))
+        else:
+            self.results.update((self.throttle if self.state == "control" else self.throttle_preview).apply(rounded, hold))
         fan = self.fan if self.state == "control" else self.fan_preview
         self.results.update(fan.apply(rounded, now_ms))
         for prio, text in fan.drain_events():
@@ -636,10 +657,15 @@ class Daemon:
         for prio, text in self.actions.step(now_ms, rounded, armed=(self.mode == "control")):
             self.log(prio, text)
         if self.dgpu:
+            target = rounded[DGPU] / 1000 if DGPU in rounded else None
             if self.state in ("control", "dry-run"):
-                self.dgpu.step(now_ms, rounded[DGPU] / 1000 if DGPU in rounded else None)
+                self.dgpu.step(now_ms, target)
+            elif lowering:                          # the target only goes down; releasing the cap would raise the limit
+                known = [w for w in (self.dgpu_ceiling_w, target) if w is not None]
+                self.dgpu_ceiling_w = min(known) if known else None
+                self.dgpu.step(now_ms, self.dgpu_ceiling_w)
             else:
-                self.dgpu.release()                 # emergency, yielded: firmware state = no cap
+                self.dgpu.release()                 # yielded (and an emergency of a dry-run): firmware state = no cap
             self._log_dgpu()
 
         self._log_changes()
@@ -664,6 +690,8 @@ class Daemon:
         self.series.write(row)
 
     def _write_status(self) -> None:
+        lowering = self.state == "emergency" and self.emergency_writes
+
         def target(ref):
             if ref in self.not_needed:
                 return "not needed on Linux: " + self.not_needed[ref]
@@ -674,6 +702,8 @@ class Daemon:
                     return f"clock-cap stand-in, off: {self.dgpu.error}"
                 if self.dgpu_observe:
                     return "clock-cap stand-in (observe only)"
+                if lowering:
+                    return "clock-cap stand-in (emergency: only lowered)"
                 return "clock-cap stand-in" if self.state == "control" else "clock-cap stand-in (dry-run)"
             if ref.guid == THROTTLE:
                 what = self.throttle.describe(ref)
@@ -681,6 +711,8 @@ class Daemon:
                     return what
                 if self.state == "control":
                     return what
+                if lowering:
+                    return f"{what} (emergency: only lowered)"
                 return "firmware" if self.state in ("emergency", "yielded", "paused") else f"{what} (dry-run)"
             if self.prochot.handles(ref):
                 what = self.prochot.describe(ref)
@@ -703,6 +735,8 @@ class Daemon:
                     + " (EC inputs invalid)"
             if self.state == "control":
                 return self.outputs.kind(ref)
+            if lowering and ref in self.outputs.targets:
+                return "emergency: only lowered"
             if self.state in ("emergency", "yielded", "paused") and ref in self.outputs.targets:
                 return "firmware"
             return self.preview.kind(ref)
@@ -730,6 +764,8 @@ class Daemon:
             status["competing_writers"] = self.writers
         if self.reader.absent:
             status["inputs_absent"] = sorted(str(r) for r in self.reader.absent)
+        if self.reader.held:
+            status["inputs_held"] = sorted(str(r) for r in self.reader.held)
         if self.rapl:
             status["rapl_copies"] = {k: (v.describe() if isinstance(v, (rapl_copies.Copy, rapl_copies.ZoneCopy)) else v) for k, v in self.rapl.items()
                                      if k != "unit_w"}
@@ -768,6 +804,8 @@ class Daemon:
                 uw = getattr(res, "value_uw", None)
                 w = uw / 1e6 if uw is not None else value / 1000
                 entry.update(value_w=round(w, 3), hw_w=hw_w)
+                if res is not None and res.kind == "emergency":
+                    entry.update(computed_w=round(value / 1000, 3))
         else:
             entry["value"] = value
         return entry
@@ -800,6 +838,7 @@ class Daemon:
             self.before_pause = self.state
         self.log("notice", "resume: engine reset")
         self.sched.reset(now_ms)
+        self.reader.reset_hold()                    # no sensor value from before the sleep is held
         self.gpu_gate.reset()
         if self.dgpu:
             self.dgpu.after_sleep()
@@ -810,8 +849,8 @@ class Daemon:
         self.fan_preview.forget()
         self.prochot.forget()                       # a battery mode of 1 is sent again after resume
         self.prochot_preview.forget()
-        if self.state == "control":
-            self.outputs.forget()
+        if self.state == "control" or (self.state == "emergency" and self.emergency_writes):
+            self.outputs.forget()                    # the ceilings of a running emergency stay
             self.throttle.forget()
 
     def stop(self) -> None:

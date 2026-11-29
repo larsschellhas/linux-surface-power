@@ -1,6 +1,6 @@
 # Spec: monitoring
 
-Version 0.2, 26.11.2026 (0.2: dGPU columns in the time series, a new file for another column set). Implements FR-M1 – FR-M5. Tests: AC-L5. Markers as in `blob-format.md`.
+Version 0.3, 29.11.2026 (0.3: `inputs_held` and the emergency targets in the status file; 0.2: dGPU columns in the time series, a new file for another column set). Implements FR-M1 – FR-M5. Tests: AC-L5. Markers as in `blob-format.md`.
 
 ## 1. Journal (FR-M1)
 Messages go to stderr; systemd stores them in the journal. Each line starts with a syslog priority prefix (`<3>` error, `<4>` warning, `<5>` notice, `<6>` info, `<7>` debug).
@@ -38,9 +38,12 @@ Temperatures are logged in °C, power in W. Blob units are converted for logging
 }
 ```
 - **Field values:**
-  - `target` is one of `written`, `dry-run`, `log-only`, `firmware`, `held at firmware value (EC inputs invalid)` (also `... last written value ...`);
+  - `target` is one of `written`, `dry-run`, `log-only`, `firmware`, `held at firmware value (EC inputs invalid)` (also `... last written value ...`),
+    `emergency: only lowered` (`supervisor.md` 4.2: `value_w` is what is in force, `computed_w` the engine value);
   - `value_w` is what is written (control) or would be written (dry-run), after clamping; for a held channel it is the value that stays in place, and `computed_w` holds the engine value;
   - `events` holds the last 20 events;
+  - `inputs_held` (only while there are any): temperature channels and the slider whose last value is held because their source
+    cannot be read (`inputs.md` 7.1, 7.2); their entries in `inputs` show the held value;
   - `pl_path` (`mmio` or `msr`) and `pl_path_reason`: where PL1, PL2 and the PL1 window go (`kernel-mmio-daemon.md` 2, 9);
   - `rapl_copies` (every 60 s where readable): `mmio` and `msr` (the copies as text), `mmio_source` (`register` or `zone`), `mmio_unreadable` (why the MMIO copy
     cannot be read, else null), `mmio_below_computed` (msr path) or `msr_below_computed` (mmio path) while the other copy is enabled below the computed value.

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 from .adapters import fan as fanmod
 from .adapters import msr
-from .adapters.inputs import SSAM_CDEV, CdevTransport
+from .adapters.inputs import SENSOR_HOLD_MS, SSAM_CDEV, CdevTransport
 from .loader.model import ChannelRef
 
 PROFILE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiles")
@@ -312,6 +312,12 @@ class Snapshot:
                 _write(p, want)
             except OSError as e:
                 errors.append(f"{p}: {e.strerror}")
+        return errors + self.restore_fans()
+
+    def restore_fans(self) -> list[str]:
+        """Send the neutral fan frames alone: the fans and sensor offsets go back to the EC. In an emergency this is all that is
+        restored; the limits are only lowered then (spec supervisor 4.2)."""
+        errors = []
         if self.fan:
             transport = self.transport or CdevTransport(self.fan_device)
             for key in sorted(self.fan):
@@ -364,9 +370,12 @@ class Guard:
         self.reason = ""
         self._skin_hot, self._skin_ok = _Hold(10000), _Hold(60000)
         self._cpu_hot, self._cpu_ok = _Hold(10000), _Hold(60000)
-        self._lost, self._back = _Hold(60000), _Hold(10000)
+        # "Lost" ends together with the hold of a sensor value (spec inputs 7.1): no cycle in between writes a released limit.
+        self._lost, self._back = _Hold(SENSOR_HOLD_MS), _Hold(10000)
 
-    def check(self, now_ms: int, values: dict[ChannelRef, float | None], core_invalid: bool) -> str | None:
+    def check(self, now_ms: int, values: dict[ChannelRef, float | None], core_invalid: bool,
+              held: frozenset | set = frozenset()) -> str | None:
+        """`held`: channels whose value is a held one (spec inputs 7.1). It can start a temperature emergency, never end one."""
         skin = [v for r in self.skin if (v := values.get(r)) is not None]
         cpu = values.get(self.cpu) if self.cpu else None
         skin_hot = self._skin_hot.update(now_ms, any(v >= _dk(60) for v in skin))
@@ -382,11 +391,14 @@ class Guard:
                         h.since = None
                     return text
             return None
-        # Recovery: the condition that caused the emergency must be gone for its hold time.
+        # Recovery: the condition that caused the emergency must be gone for its hold time. A temperature rule recovers only on
+        # readings: not on held values, not while a core input is invalid, not without the CPU temperature. Otherwise a sensor
+        # that fails during a heat emergency would end it.
         if self.kind == "skin":
-            ok = self._skin_ok.update(now_ms, all(v < _dk(55) for v in skin))
+            ok = self._skin_ok.update(now_ms, not core_invalid and not any(r in held for r in self.skin)
+                                      and all(v < _dk(55) for v in skin))
         elif self.kind == "cpu":
-            ok = self._cpu_ok.update(now_ms, cpu is None or cpu < _dk(95))
+            ok = self._cpu_ok.update(now_ms, not core_invalid and self.cpu not in held and cpu is not None and cpu < _dk(95))
         else:
             ok = self._back.update(now_ms, not core_invalid)
         if ok:

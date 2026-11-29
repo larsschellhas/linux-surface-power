@@ -89,7 +89,7 @@ boot. Reasons this can happen: a locked register (the module refuses, `ENODATA`)
   powercap keys (written atomically, before the first write, predecessor kept). Where the register is readable (8), also `mmio-raw@0x59a0` (64 bits, hex) for the
   report and the bit check; it is never written back by the daemon.
 ### 5.2 Restore [D]
-When the supervisor restores (exit, unhandled exception, `PrepareForSleep`/`SIGUSR2`, emergency, yielded; `supervisor.md` 3) and in `surface-power-reset`:
+When the supervisor restores (exit, unhandled exception, `PrepareForSleep`/`SIGUSR2`, yielded; `supervisor.md` 3) and in `surface-power-reset` (an emergency does not restore the copies, it only lowers them, `supervisor.md` 4.2):
 1. If the snapshot's `enabled` is 0 and the zone's is 1: write `enabled=0` first (the limit stops at once).
 2. Window, then PL1, then PL2 from the snapshot, only where they differ.
 3. If the snapshot's `enabled` is 1: `enabled` is not touched.

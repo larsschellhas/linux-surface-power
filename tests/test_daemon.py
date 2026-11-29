@@ -383,7 +383,7 @@ class DaemonTest(unittest.TestCase):
         d.stop()
 
     def test_dgpu_stand_in(self):
-        """DO-1 (spec outputs 6): opt-in clock cap on the blob's dGPU limit; released on stop and in emergency."""
+        """DO-1 (spec outputs 6): opt-in clock cap on the blob's dGPU limit; released on stop, kept in an emergency."""
         from test_gpu import PCI, FakeNvml
         b = BlobBuilder()
         b.line(G["lookup_table"], 20, [(SYSTEM, 1)], [(LIMITS, 201)], [6, 50000, 50000, 1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6,
@@ -406,8 +406,12 @@ class DaemonTest(unittest.TestCase):
         for t in range(2000, 64000, 2000):
             d.cycle(t)
         self.assertEqual(d.state, "emergency")
-        self.assertIsNone(nvml.cap)
+        self.assertIsNotNone(nvml.cap)                               # releasing the cap would raise the limit (supervisor 4.2)
+        self.assertEqual(self.status()["dgpu"]["cap_mhz"], nvml.cap)
+        out = {o["channel"]: o for o in self.status()["outputs"]}
+        self.assertEqual(out["0B7B5350/201"]["target"], "clock-cap stand-in (emergency: only lowered)")
         d.stop()
+        self.assertIsNone(nvml.cap)
 
     def test_dgpu_observe_only_profile(self):
         """Profile option dgpu_clock_cap_dry_run (spec outputs 6.2): the cap is computed and shown, never set; 201 stays unwritten."""

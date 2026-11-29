@@ -154,7 +154,7 @@ class MsrTarget(Target):
 @dataclass(frozen=True)
 class Result:
     ref: ChannelRef
-    kind: str            # "written", "dry-run", "held", "log-only"
+    kind: str            # "written", "dry-run", "held", "emergency", "log-only"
     value_mw: float      # engine value
     value_uw: int | None  # value after clamping, for targets
     written: bool
@@ -190,6 +190,8 @@ class OutputStage:
         self._cut_logged: set[ChannelRef] = set()
         self.own_enable = False                      # the firmware's MMIO copy was off: this daemon writes enabled=1 (spec 4.2)
         self.enable_written = False                  # enabled is 1 through this daemon since the last restore (spec 10)
+        self.ceiling: dict[ChannelRef, int] = {}     # in an emergency: the lowest value reached for each target (supervisor 4.2)
+        self._lower_failed: set[ChannelRef] = set()  # targets whose write failed in this emergency, logged once
         self.enable_path = os.path.join(mmio_zone, "enabled") if mmio_zone else None
         self.targets: dict[ChannelRef, Target] = {}
         narrow = narrow or {}
@@ -429,6 +431,76 @@ class OutputStage:
                 t.wrote_uw = uw
             out[ref] = Result(ref, "written", mw, uw, written)
         if self.own_enable and not self.dry_run and any(r in out and out[r].kind == "written" for r in self.mmio_refs):
+            self._enable()
+        return out
+
+    # --- emergency: only down (spec supervisor 4.2) ---
+
+    def begin_emergency(self) -> None:
+        """A new emergency starts from what is in force now; nothing is remembered from an earlier one."""
+        self.ceiling = {}
+        self._lower_failed: set[ChannelRef] = set()
+
+    def _firmware_uw(self, ref: ChannelRef, t: Target, firmware: dict[str, str]) -> int | None:
+        """The firmware value of a target as a limit, or None where the snapshot holds no limit that is in force: no value, 0
+        (the SB3's PL4), or a value of an MMIO copy that the firmware had switched off (the MSR copy stays in force then)."""
+        if ref in self.mmio_refs and self.own_enable:
+            return None
+        raw = firmware.get(t.snapshot_key)
+        if raw is None:
+            return None
+        try:
+            if isinstance(t, MsrTarget):
+                uw = int(round((int(raw, 16) & msr.PL3_LIMIT_MASK) * t.unit_w * 1_000_000))
+            else:
+                uw = int(raw)
+        except ValueError:
+            return None
+        return uw if uw > 0 else None
+
+    def lower(self, values: dict[ChannelRef, float], hold: frozenset, firmware: dict[str, str]) -> dict[ChannelRef, Result]:
+        """The write path of an emergency. Every target goes to the lowest of: what it reached earlier in this emergency, the
+        value in force, the firmware value and the blob's value (not for a held channel). A target is written only when it
+        reads above that: nothing is ever raised, and a lower value of another writer stays."""
+        self.check_zone()
+        out = {ref: Result(ref, "log-only", mw, None, False) for ref, mw in values.items() if ref not in self.targets}
+        for ref in sorted(self.targets, key=self._order):
+            t, mw = self.targets[ref], values.get(ref)
+            reg = t.read_uw()
+            if reg is None:
+                continue                                    # writing without knowing what is in force could raise it
+            # A copy that is switched off (after the restore before a sleep) holds values that limit nothing.
+            in_force = not (self.own_enable and ref in self.mmio_refs and _read(self.enable_path) == "0")
+            candidates = [self.ceiling.get(ref), reg if in_force else None, self._firmware_uw(ref, t, firmware),
+                          self.clamp_uw(ref, mw) if mw is not None and ref not in hold else None]
+            candidates = [c for c in candidates if c]       # 0 is "no limit", not the lowest one
+            if not candidates:
+                continue
+            top = self.ceiling[ref] = min(candidates)
+            window = isinstance(t, WindowTarget)
+            above = not in_force or reg == 0 or reg > (top * 1.02 if window else top + t.tolerance(top))
+            written = False
+            if above:
+                try:
+                    t.write_uw(top)
+                except OSError as e:
+                    if ref in self.mmio_refs:
+                        gone = not os.path.isdir(self.mmio_zone)
+                        raise PathFailure(f"{t.name}: write to {t.path} failed ({e.strerror or e})", marker=not gone) from e
+                    if ref not in self._lower_failed:       # tried again every cycle, said once
+                        self._lower_failed.add(ref)
+                        self.events.append(("error", f"{t.name}: write failed in the emergency ({e}); it keeps {reg / 1e6:g}"))
+                    continue
+                written = True
+                back = t.read_uw()
+                t.last_uw, t.wrote_uw = back if back is not None else top, top
+            elif t.last_uw is not None:
+                t.last_uw = t.wrote_uw = reg                # after the emergency this is no foreign change
+            if mw is not None:
+                out[ref] = Result(ref, "emergency", mw, top if above else reg, written)
+        # After a sleep the restore has switched the copy off again where the firmware had it off: without enabled=1 the lowered
+        # values would not be in force.
+        if self.own_enable and any(r in self.ceiling for r in self.mmio_refs):
             self._enable()
         return out
 

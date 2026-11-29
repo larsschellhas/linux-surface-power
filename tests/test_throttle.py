@@ -217,13 +217,13 @@ class DaemonThrottleTest(unittest.TestCase):
         self.assertEqual(self.status()["throttle"][0]["would"], 2000000)
         d.stop()
 
-    def test_emergency_restores_and_returns(self):
+    def test_emergency_keeps_the_cap_and_returns(self):
         d = self.start("--control")
         d.cycle(0)
         d._enter("emergency", "test")
-        self.assertEqual(self.fs.read(P0), "4000000")
+        self.assertEqual(self.fs.read(P0), "2000000")               # only lowered (spec supervisor 4.2)
         d._write_status()
-        self.assertEqual(self.target(), "firmware")
+        self.assertEqual(self.target(), "cpufreq cap (emergency: only lowered)")
         d._enter("control", "cleared")
         d.cycle(2000)
         self.assertEqual(self.fs.read(P0), "2000000")

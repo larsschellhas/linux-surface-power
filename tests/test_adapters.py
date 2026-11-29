@@ -57,7 +57,8 @@ class InputsTest(unittest.TestCase):
         self.assertEqual(v[ref(TEMP, 102)], 2731 + 500)
         self.assertNotIn(ref(TEMP, 609), v)          # KIP sensors are not available
         self.fs.write("sys/class/hwmon/hwmon2/temp9_input", "garbage")
-        self.assertIsNone(t.read(0)[ref(TEMP, 509)])
+        self.assertEqual(t.read(0)[ref(TEMP, 509)], 3211)          # the last value is held (spec inputs 7.1) ...
+        self.assertIsNone(t.read(inputs.SENSOR_HOLD_MS)[ref(TEMP, 509)])                # ... for 60 s
 
     def test_base_temperatures(self):
         """With the base sensors (TMP on KIP), the second surface_thermal maps to 601-609; the display part stays 501-509."""
@@ -72,12 +73,17 @@ class InputsTest(unittest.TestCase):
         s = inputs.SliderState(self.fs.root)
         cases = [("low-power", 1, 1), ("low-power", 0, 7), ("balanced", 1, 1), ("balanced", 0, 2),
                  ("balanced-performance", 1, 3), ("balanced-performance", 0, 4), ("performance", 1, 5),
-                 ("performance", 0, 6), ("quiet", 1, None)]
+                 ("performance", 0, 6)]
         for profile, ac, want in cases:
             with self.subTest(profile=profile, ac=ac):
                 self.fs.write("sys/firmware/acpi/platform_profile", profile)
                 self.fs.write("sys/class/power_supply/ADP1/online", ac)
                 self.assertEqual(s.read(0)[ref(SYSTEM, 1)], want)
+        # A name without a slider state: invalid when nothing was read before, else the last one is held (spec inputs 7.2).
+        self.fs.write("sys/firmware/acpi/platform_profile", "quiet")
+        self.assertIsNone(inputs.SliderState(self.fs.root).read(0)[ref(SYSTEM, 1)])
+        self.assertEqual(s.read(0)[ref(SYSTEM, 1)], 6)
+        self.assertEqual(s.held, {ref(SYSTEM, 1)})
 
     def test_batteries(self):
         b = inputs.Batteries(self.fs.root)

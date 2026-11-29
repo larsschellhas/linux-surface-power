@@ -1,6 +1,6 @@
 # Requirements
 
-Version 0.2, 14.11.2026. Status: agreed scope and decisions (section 6).
+Version 0.3, 29.11.2026 (0.3: FR-S4, an emergency only lowers limits). Status: agreed scope and decisions (section 6).
 
 Keywords: **MUST** = required for the release that targets the scope level; **SHOULD** = expected unless there is a documented reason;
 **MAY** = optional. Each requirement has an ID; acceptance criteria refer to it (`acceptance-criteria.md`).
@@ -102,7 +102,7 @@ The design MUST NOT block L3 and L4. In particular the loader and engine MUST al
 | FR-S1 | At start, the software MUST save the firmware values of every limit it may write. It MUST restore them on normal exit, on any unhandled error, before suspend, and when it disables itself. |
 | FR-S2 | If the process dies without restoring (e.g. SIGKILL, OOM), a separate reset step (systemd `ExecStopPost`) MUST restore the saved values. |
 | FR-S3 | A watchdog MUST detect a hung evaluation loop and restart or stop the service. Repeated failures MUST leave the device on firmware values. |
-| FR-S4 | Emergency rules independent of the blob MUST apply: skin temperature or CPU temperature above a hard limit, or repeated invalid core inputs, lead to firmware values. They MUST NOT be stricter than needed to keep Windows-parity behaviour in normal use. |
+| FR-S4 | Emergency rules independent of the blob MUST apply: skin temperature or CPU temperature above a hard limit, or repeated invalid core inputs, lead to an emergency state. In it no limit is raised: each only goes down, and none stays above its firmware value (changed 29.11.2026, maintainer; before, the rules led to the firmware values, which can be above what is in force when it is hot). They MUST NOT be stricter than needed to keep Windows-parity behaviour in normal use. |
 | FR-S5 | When another process changes a limit the software owns, the software MUST NOT fight it. After a defined number of foreign changes it MUST yield (firmware values or read-only) and report it. |
 | FR-S6 | The software MUST refuse to run while a known conflicting service (thermald) controls the same limits. It MUST coordinate through systemd (`Conflicts=`). |
 | FR-S7 | A configuration MAY only narrow limits, never widen them beyond the blob and the hard limits. |

@@ -82,6 +82,7 @@ class FreqTarget:
     last: int | None = None       # last value we wrote or accepted, as read back
     would: int | None = None      # dry-run: what would be written
     failed: bool = False
+    ceiling: int | None = None    # in an emergency: the lowest cap reached (spec supervisor 4.2)
 
     @property
     def snapshot_key(self) -> str:
@@ -240,7 +241,17 @@ class ThrottleStage:
                 t.baseline = int(v)
 
     # --- apply ---
-    def apply(self, values: dict[ChannelRef, float], hold: frozenset = frozenset()) -> dict[ChannelRef, ThrottleResult]:
+    def begin_emergency(self) -> None:
+        for t in self.targets:
+            t.ceiling = None
+
+    def lower(self, values: dict[ChannelRef, float]) -> dict[ChannelRef, ThrottleResult]:
+        """In an emergency a cap can only get tighter (spec supervisor 4.2): never above the value in force or one reached
+        earlier in this emergency."""
+        return self.apply(values, lower_only=True)
+
+    def apply(self, values: dict[ChannelRef, float], hold: frozenset = frozenset(),
+              lower_only: bool = False) -> dict[ChannelRef, ThrottleResult]:
         requests: dict[int, float] = {}                 # id(target) -> minimum request in percent
         by_id = {id(t): t for t in self.targets}
         out: dict[ChannelRef, ThrottleResult] = {}
@@ -254,6 +265,10 @@ class ThrottleStage:
             for t in ts:
                 requests[id(t)] = min(requests.get(id(t), 100.0), min(max(pct, 0.0), 100.0))
         wrote: set[int] = set()
+        if lower_only:
+            for t in self.targets:
+                if not t.failed:
+                    requests.setdefault(id(t), 100.0)        # a cap reached earlier holds without a request too
         for tid, pct in requests.items():
             t = by_id[tid]
             want = t.desired(pct)
@@ -263,7 +278,9 @@ class ThrottleStage:
             current = t.read()
             if current is None:
                 continue                                 # the policy is gone (CPU offline): try again next cycle
-            if want != current and (abs(want - current) >= t.step or want == t.desired(100)):
+            if lower_only:
+                want = t.ceiling = min(want, current, current if t.ceiling is None else t.ceiling)
+            if want != current and (abs(want - current) >= t.step or (want == t.desired(100) and not lower_only)):
                 try:
                     with open(t.path, "w") as f:
                         f.write(str(want))

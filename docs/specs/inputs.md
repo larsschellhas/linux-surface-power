@@ -1,6 +1,6 @@
 # Spec: input adapters
 
-Version 0.6, 26.11.2026 (0.6: a detached base battery is not asked, B14; posture 2 measured; 0.3: base sensors absent and looked up again, B13; 0.4: section 5 checked in the SB3 display client, G1; 0.5: measured under Windows, no nits estimate). Implements FR-I1 – FR-I8, NFR-11. Tests: AC-I1 – AC-I3. Markers as in `blob-format.md`.
+Version 0.8, 29.11.2026 (0.8: section 7.2, the platform profile and the power source keep their last value too; 0.7: a temperature sensor that cannot be read keeps its last value, section 7.1; two statements marked as not implemented; 0.6: a detached base battery is not asked, B14; posture 2 measured; 0.3: base sensors absent and looked up again, B13; 0.4: section 5 checked in the SB3 display client, G1; 0.5: measured under Windows, no nits estimate). Implements FR-I1 – FR-I8, NFR-11. Tests: AC-I1 – AC-I3. Markers as in `blob-format.md`.
 
 ## 1. Interface
 - **Adapter role:** each adapter owns one or more device input channels (`GUID/channel`). On `read(now_ms)` it returns `{channel: value | None}` in blob units. `None` means invalid.
@@ -42,6 +42,8 @@ Version 0.6, 26.11.2026 (0.6: a detached base battery is not asked, B14; posture
 The placeholder channel `99999999-…/1` (`blob-format.md` 5.2b) is never provided and is not reported as missing.
 
 Readings outside the input-line range (`blob-format.md` 5.1) are invalid (FR-I2) [H: the Windows client reports a range error and drops the value].
+**Not implemented** (found 28.11.2026): no code checks the range; a reading outside it reaches the engine, and since 7.1 it is also
+the value that is held if the next reads fail [C].
 
 **Availability of the SAM temperature sensors (`2E8B14C2/5xx`) [C, registry read 23.11.2026].** The hwmon source `surface_thermal` exists only
 where the kernel registry has the TMP sensor node `01:03:01:00:02`: Book 3, Pro 9/10/11 and Pro 12 Intel, Laptop 5, Laptop 6, Laptop Studio 2. It is
@@ -150,7 +152,49 @@ The same payload also arrives as an EC event on some devices (surface-aggregator
 - **Only what the blob reads:** the temperature adapter reads only the `surface_thermal` channels the blob uses (each read is an EC
   request, ~2 ms; all 18 on the SB3 took ~30 ms per second [M]). Other adapters are not called at all when the blob reads none of
   their channels.
-- **Read failures:** a failing read makes that channel invalid for this cycle. After 10 failures in a row, the adapter logs once and retries every 30 s [D].
+- **Read failures:** a temperature sensor from hwmon follows 7.1. For every other source a failing read makes that channel invalid
+  for this cycle. (The earlier text here, "after 10 failures in a row the adapter logs once and retries every 30 s", is not
+  implemented: every source is read in every cycle [C, 28.11.2026].)
+
+### 7.1 A temperature sensor that cannot be read [D, maintainer 28.11.2026]
+Applies to the hwmon temperatures of section 2: SAM sensors (501-599), base sensors (601-699) and the CPU package (102).
+- **Hold:** the source is there but the read fails (any error, or text that is no number): the channel keeps the last value read from
+  it, for 60 s from the first failed read. After that it is invalid. One good read ends the hold and restarts the time.
+- **Nothing to hold:** without an earlier value (broken since the start) the channel is invalid at once.
+- **Absent:** a base sensor whose source is gone (`supervisor.md` 4.1) is invalid at once. Its last value is forgotten, also when the
+  look-up finds a sensor again in the same read.
+- **Resume:** no value from before a sleep is held.
+- **Engine:** it gets the held value as valid. The controllers go on regulating on it: held above the set point the limit goes on
+  falling, held below it the limit can rise within the controller's range, for at most 60 s. A held value can complete the 5 s of a
+  thermal action (`outputs.md` 7).
+- **Supervisor:** a held value counts as lost (`supervisor.md` 4). The emergency for a controller input therefore starts 60 s after
+  the first failed read, in the cycle in which the hold ends: no cycle in between writes the released limit of an invalid input.
+- **Not a controller input** (e.g. 505, which reaches only the thermal actions on the Pro 9 and Pro 10): held for 60 s, then
+  invalid, no emergency.
+- **Shown:** `status.json` `inputs_held`; the journal names the sensor when a hold starts (at most once a minute per sensor) and when
+  it ends without a value. The time series records the held value, which is what the engine got.
+- **Windows:** on a failed read or a value out of range, the SB3 base thermal client sends no update [C]; that the core then goes on
+  with the old value is [H]. The temperature clients of other devices are other builds and have not been read [H] (DV-12). The
+  limit of 60 s is ours.
+- **Tests:** `tests/test_sensor_hold.py` SH-1 … SH-9, on a fake sysfs only. Not run on a device.
+  SH-1 hold and its end; SH-2 a good read restarts the time; SH-3 nothing to hold; SH-4 unparsable text; SH-5 resume; SH-6 absent
+  base sensor; SH-7 the limit stays throttled until the emergency, which raises nothing (`supervisor.md` 4.2); SH-8 held values do not end the
+  emergency; SH-9 nor a temperature emergency.
+
+### 7.2 The power mode keeps its last value too [D, maintainer 29.11.2026]
+The slider state (section 3) comes from two sources, the platform profile and the power source. Each is held on its own, with the
+rules of 7.1 (60 s from its first failed read, forgotten at a resume, counted as lost by the supervisor, nothing to hold without
+an earlier value, listed as `2DD6960F/1` in `inputs_held`):
+- **Profile:** unreadable, or a name without a slider state (section 3).
+- **Power source:** no `Mains` supply can be read.
+- **Separately:** while the profile is held, unplugging the supply is still followed, and the other way round. The slider state is
+  built from the values in use.
+- `status.json` `slider` shows the values in use, held ones included.
+- Not held: `1FB53D4C/31` (on battery, Laptop Studio dGPU blobs), which reads the power source on its own.
+- **Windows:** how the SMF core behaves when no new power mode arrives was not examined [H].
+- **Tests:** `tests/test_slider_hold.py` SL-1 … SL-6, fake sysfs only. SL-1 profile held; SL-2 power source followed meanwhile;
+  SL-3 the other way round; SL-4 unknown profile name; SL-5 nothing to hold, resume; SL-6 the daemon raises nothing, then
+  emergency.
 
 ## 8. Inputs of the newer blobs (phase 6)
 What Windows sends is in `../research/09-newer-blobs.md` 4. Each adapter declares its channels only where Linux has the source; a
