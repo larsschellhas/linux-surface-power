@@ -244,6 +244,13 @@ class UnitFilesTest(unittest.TestCase):
         unit = self.lines("surface-powerd.service")
         wanted = [word for line in unit if line.startswith("Wants=") for word in line.split("=", 1)[1].split()]
         self.assertIn("surface-gpu-clockd.socket", wanted)
+
+    def test_daemon_unit_stops_before_the_helper(self):
+        """Stop order is the reverse of After=: without the service there, a shutdown stopped the helper under a daemon with a cap."""
+        unit = self.lines("surface-powerd.service")
+        after = [word for line in unit if line.startswith("After=") for word in line.split("=", 1)[1].split()]
+        self.assertIn("surface-gpu-clockd.socket", after)
+        self.assertIn("surface-gpu-clockd.service", after)
         self.assertIn("CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_SYS_RAWIO", unit)
 
 

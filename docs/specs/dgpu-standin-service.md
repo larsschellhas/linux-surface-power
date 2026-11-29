@@ -139,6 +139,11 @@ hold it next to the blob parser, the EC transport and all other outputs.
 - **Stop and crash:** before the first `cap` the daemon writes a marker `gpu-cap` into its run directory and removes it after a successful
   `reset`. `surface-power-reset` sends `reset` if the marker exists, so a killed daemon leaves no cap behind. (Today the cap is not part of the
   snapshot [C]; the case never occurred because no cap was set under the unit.)
+- **Stop order (29.11.2026):** the daemon's unit is ordered `After=` the helper's socket **and its service**, so a stop of both stops the daemon
+  first (systemd stops in the reverse of the start order, `systemd.unit(5)`). With the socket alone both stopped at once at the shutdown of
+  27.11.2026 19:46 on the SB3: the daemon's `reset` got `Connection reset by peer`, `surface-power-reset` exited with 1, the unit failed and
+  triggered `OnFailure=thermald.service`, which systemd refused during the shutdown [M journal]. At that time a cap of 1320 MHz was held with the
+  GPU asleep [M time series]. Unit test in `tests/test_gpuclockd.py`; not yet tested on the device.
 - **Sleep (changed 26.11.2026 after M4):** nothing is sent and NVML is not called before sleep: the daemon hears of it after
   `nvidia-suspend.service`, and a call then hangs until the resume [M, 13.2]. The cap stays set (it can only lower the clock). After the
   resume the next sample sends the cap, or its removal, again whether or not the value changed. Open [H]: a sample that is due between
