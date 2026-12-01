@@ -93,6 +93,11 @@ Run: Best performance on the Surface PSU, CPU + dGPU load for 10 min, then 3 min
   - Recommended and Better/Best performance, on AC and on battery: 50 W. Exception: Recommended on battery, 40 W.
   - Battery saver: 35 W.
   - The same for every posture. No state allows more than 50 W.
+  - **Correction 01.12.2026:** "no state" holds for the states listed here (Surface PSU or battery with the inputs of that day). With a 65 W USB-C
+    supply the blob asks for more than 50 W (next point).
 - **Open:** on Windows, the NVIDIA limit read 65 W with only USB-C connected (`02`).
   - The blob gives 50 W when only the base input power is changed to 65 W.
   - [H] With USB-C only, other inputs change too, or Windows sets no limit in that case. This needs a Windows trace.
+  - **01.12.2026:** the input to change is the adapter rating `28B7BD85/7` (65000 on USB-C), not the base input power, which the blob does not
+    read. Then the budget branch binds and the blob asks for 44.9 – 59.3 W as `28B7BD85/103` varies, up to 70 W [M, C,
+    `../knowledge/sb3-dgpu-clock.md`]. That Windows read 65 W because the blob asked for 65 W or more and the GPU's own maximum applied is [H].

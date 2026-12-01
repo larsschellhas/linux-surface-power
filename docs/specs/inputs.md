@@ -131,6 +131,8 @@ The same payload also arrives as an EC event on some devices (surface-aggregator
     - @17 u32 rest of platform (mW).
 
     The field order is [M] for the values and [H] for the meaning of fields other than peak power.
+    On the SB3 the assignment of these fields to the channels `/2 – /8` and `/102 – /108` is [C] (`../research/16-sb3-battery-client.md`). Windows
+    asks for `0x53` only when its battery driver starts and takes later values from EC events [C, same]; Linux asks again and computes with the values last reported, on purpose (DV-13, `deviations.md`).
   - **DPTF reads** (TC 0x02, instance 1): `0x0b` PMAX, `0x0c` PSOC, `0x0d` PSRC, `0x0f` ARTG. Each answers a u32; `0x80000000` means "not present".
 - **Timing:**
   - at start;
