@@ -44,6 +44,7 @@ SMF is listed here. Intended improvements are opt-in and off by default; none ex
 | DS-3 | Yielding to foreign changes (`supervisor.md` 5) | on |
 | DS-4 | Firmware values before suspend | on |
 | DS-5 | Restore of the MMIO copy through its zone (implemented 24.11.2026, `kernel-mmio-daemon.md` 5.2). Limitation: on a copy the firmware left disabled with PL1 clamp 1 (SB3 [M]) the restore writes `enabled=0`, which clears that clamp too; the zone cannot set single bits. Same effect as the firmware state on the SB3 (no limit either way [M]); the module's restore at unload, a cold boot or a warm restart brings the bit back [M, one cycle each]. Logged once. | with the MMIO path |
+| DS-6 | Thermal actions are followed up, and a backstop of the daemon's own (30.11.2026, `outputs.md` 7, `supervisor.md` 4.3). Windows sets a flag in its thermal policy and the Windows kernel carries it out [C for the flag]. Linux has `systemctl`, whose exit code only says that the job is queued: the daemon goes on to suspend and power off while the system keeps running and the request holds. Independent of the blob, 60 °C skin for 30 s requests hibernate. The times and the chain are our choice [D]; that the calls work from the unit's sandbox is not tested on a device [H]. | on in control |
 
 ## 4. Stand-ins (a different mechanism for Windows behaviour)
 

@@ -360,18 +360,29 @@ class _Hold:
         return now_ms - self.since >= self.hold_ms
 
 
+BACKSTOP_C, BACKSTOP_MS, IMPLAUSIBLE_C = 60, 30000, 125
+
+
 class Guard:
-    """Blob-independent emergency rules. check() returns a reason when an emergency starts, else None."""
+    """Blob-independent emergency rules. check() returns a reason when an emergency starts, else None.
+    backstop is True while the daemon itself requests hibernate (spec supervisor 4.3)."""
 
     def __init__(self, skin: list[ChannelRef], cpu: ChannelRef | None = None):
         self.skin, self.cpu = skin, cpu
         self.emergency = False
         self.kind = ""      # "skin", "cpu" or "inputs" while in emergency
         self.reason = ""
+        self.backstop = False
+        self._skin_over = _Hold(BACKSTOP_MS)
         self._skin_hot, self._skin_ok = _Hold(10000), _Hold(60000)
         self._cpu_hot, self._cpu_ok = _Hold(10000), _Hold(60000)
         # "Lost" ends together with the hold of a sensor value (spec inputs 7.1): no cycle in between writes a released limit.
         self._lost, self._back = _Hold(SENSOR_HOLD_MS), _Hold(10000)
+
+    def slept(self) -> None:
+        """After real sleep the temperatures of before count no longer."""
+        self._skin_over.since = self._skin_hot.since = self._cpu_hot.since = None
+        self.backstop = False
 
     def check(self, now_ms: int, values: dict[ChannelRef, float | None], core_invalid: bool,
               held: frozenset | set = frozenset()) -> str | None:
@@ -379,6 +390,9 @@ class Guard:
         skin = [v for r in self.skin if (v := values.get(r)) is not None]
         cpu = values.get(self.cpu) if self.cpu else None
         skin_hot = self._skin_hot.update(now_ms, any(v >= _dk(60) for v in skin))
+        # The backstop: every blob of the corpus requests a shutdown by this temperature; this acts where its request does not
+        # come. A reading no skin can have is a broken sensor, not a hot one.
+        self.backstop = self._skin_over.update(now_ms, any(_dk(BACKSTOP_C) <= v <= _dk(IMPLAUSIBLE_C) for v in skin))
         cpu_hot = self._cpu_hot.update(now_ms, cpu is not None and cpu >= _dk(105))
         lost = self._lost.update(now_ms, core_invalid)
         if not self.emergency:

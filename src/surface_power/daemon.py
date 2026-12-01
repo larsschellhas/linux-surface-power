@@ -22,7 +22,7 @@ import time
 
 from . import monitor, supervisor
 from .adapters import inputs as inp
-from .adapters.actions import ThermalActions
+from .adapters.actions import HOT, ThermalActions
 from .adapters.cpufreq import THROTTLE, ThrottleStage
 from .adapters import notneeded
 from .adapters.prochot import BATT_MODE, ProchotStage
@@ -34,7 +34,7 @@ from .adapters import plpath, rapl_copies
 from .adapters import outputs as outputs_mod
 from .adapters.outputs import OutputStage, PathFailure
 from .engine.engine import Engine
-from .engine.graph import build_graph, outputs_reached_by
+from .engine.graph import build_graph, feeding, outputs_reached_by
 from .engine.pid import STATE_NAMES
 from .engine.registry import INTERNAL_NODE
 from .engine.scheduler import Scheduler
@@ -169,8 +169,14 @@ class Daemon:
                    inp.DgpuOnBattery(root), inp.ProximitySensor(root), inp.XboxController(root),
                    inp.DgpuSensors(root, gate=self.gpu_gate), inp.CpuTempAverage(root)]
         self.cpu_ref = ChannelRef(inp.TEMP, 102)
-        # Skin channels that controllers regulate on; the emergency rules watch them (spec supervisor 4).
-        self.skin_refs = sorted({c.line.inputs[0] for c in self.graph.controllers if c.line.inputs[0].guid == inp.TEMP})
+        # The temperatures behind the controllers' process values: some blobs regulate on a computed value (Pro 8: a skin sensor
+        # plus offsets), so the way back through the internal nodes counts, not only a direct input (spec supervisor 4).
+        process = [c.line.inputs[0] for c in self.graph.controllers]
+        lines_in = self.loaded.parsed.algorithms
+        self.process_temps = sorted({s for ref in process for s in feeding(ref, lines_in) if s.guid == inp.TEMP})
+        # The emergency rules and the backstop watch every skin sensor the blob reads, also one that only reaches the thermal
+        # actions.
+        self.skin_refs = sorted({r for r in self.graph.inputs if inp.is_skin_channel(r)} | set(self.process_temps))
         self.reader = inp.InputReader(set(self.graph.inputs) | {self.cpu_ref}, sources)
         self.slider = next(s for s in sources if isinstance(s, inp.SliderState))
 
@@ -517,7 +523,7 @@ class Daemon:
         Internal nodes (e.g. a smoothed battery current on the Pro 10) are not device inputs: the reader never has them,
         and their validity follows the device inputs that are checked here.
         """
-        refs = [c.line.inputs[0] for c in self.graph.controllers]
+        refs = [c.line.inputs[0] for c in self.graph.controllers] + self.process_temps
         slider = ChannelRef(inp.SYSTEM, 1)
         if slider in self.graph.inputs:
             refs.append(slider)
@@ -596,6 +602,8 @@ class Daemon:
         rounded = self.engine.rounded_outputs()
 
         reason = self.guard.check(now_ms, self.values, self._core_invalid(), self.reader.held)
+        # Before anything is written: a failing or hanging output must not keep a hibernate or shutdown from being started.
+        self._thermal_actions(now_ms, rounded)
         if reason and self.state != "yielded":          # yielded: hands off until restart, also when it gets hot
             self._enter("emergency", reason)
         elif self.state == "emergency" and not self.guard.emergency:
@@ -654,8 +662,6 @@ class Daemon:
         self.results.update(prochot.apply(rounded, now_ms))
         for prio, text in prochot.drain_events():
             self.log(prio, text)
-        for prio, text in self.actions.step(now_ms, rounded, armed=(self.mode == "control")):
-            self.log(prio, text)
         if self.dgpu:
             target = rounded[DGPU] / 1000 if DGPU in rounded else None
             if self.state in ("control", "dry-run"):
@@ -673,6 +679,19 @@ class Daemon:
             self._series_row(r)
         self._write_status()
         _sd_notify("WATCHDOG=1")
+
+    def _thermal_actions(self, now_ms: int, rounded: dict) -> None:
+        requests, why = rounded, {}
+        if self.guard.backstop and round(rounded.get(HOT, 0)) != 2:
+            requests = {**rounded, HOT: 2}
+            why[HOT] = f"daemon backstop (skin >= {supervisor.BACKSTOP_C} °C for {supervisor.BACKSTOP_MS // 1000} s)"
+        for prio, text in self.actions.step(now_ms, requests, armed=(self.mode == "control"), why=why):
+            self.log(prio, text)
+
+    def slept(self) -> None:
+        """The system has really been asleep (the clock that counts sleep has run ahead)."""
+        self.actions.slept()
+        self.guard.slept()
 
     def _series_row(self, run) -> None:
         row = [run.t_ms, run.kind, self.state]
@@ -775,8 +794,7 @@ class Daemon:
                 status["rapl_copies"]["msr_below_computed"] = {n.upper(): w for n, w in self.msr_capped.items()}
         if self.dgpu:
             status["dgpu"] = self.dgpu.status()
-        if self.actions.channels & set(self.graph.outputs):
-            status["thermal_actions"] = self.actions.status()
+        status["thermal_actions"] = self.actions.status()
         if self.throttle.targets:
             status["throttle"] = (self.throttle if self.state == "control" else self.throttle_preview).status()
         if self.fan.chans:
@@ -924,6 +942,8 @@ def run(argv=None) -> int:
             if pending["sleep"] is not None:
                 signalled, pending["sleep"] = pending["sleep"], None
                 d.before_sleep(signalled)
+            if new_offset - offset > 1:                   # the clocks differ only by time asleep
+                d.slept()
             if pending["resume"] or new_offset - offset > 5:
                 pending["resume"] = False
                 d.after_resume(now)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Safety suite per device (plan B7, gate R6): every profile with every blob of its devices through the checks AC-R1 - AC-R16 of
+"""Safety suite per device (plan B7, gate R6): every profile with every blob of its devices through the checks AC-R1 - AC-R17 of
 docs/requirements/acceptance-criteria.md.
 
 Run by hand against the local blob corpus (git-ignored, Microsoft content). It is not part of the unit tests and not run in CI.
@@ -29,7 +29,7 @@ for p in (HERE, os.path.join(HERE, "..", "src"), os.path.join(HERE, "..", "tests
 from safetysim import daemonsim, model, openloop, plant, sandbox  # noqa: E402
 
 PARTS = ("open", "loop", "daemon")
-IDS = [f"AC-R{i}" for i in range(1, 17)]
+IDS = [f"AC-R{i}" for i in range(1, 18)]
 _WORK = None
 
 

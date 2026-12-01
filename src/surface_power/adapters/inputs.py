@@ -77,6 +77,11 @@ def _ssam_target(hwmon_dir: str) -> int | None:
     return None
 
 
+def is_skin_channel(ref: ChannelRef) -> bool:
+    """SAM skin temperatures 501-599 and, in a detachable base, 601-699."""
+    return ref.guid == TEMP and 500 < ref.channel < 700
+
+
 def is_base_channel(ref: ChannelRef) -> bool:
     """KIP (base) temperatures 601-699: they exist only while a detachable base is attached (Surface Book 3; the only blobs of the
     corpus that read them [C, 24.11.2026]). Their source can disappear and come back under another hwmon index (spec supervisor 4.1)."""

@@ -64,13 +64,13 @@ The tester kit (`tester-kit.md`) runs this report as one part of its snapshot.
 
 ## Safety suite (plan B7, gate R6)
 `python3 -I scripts/safety-sim.py [--profile NAME ...] [--only open,loop,daemon] [--quick] [--jobs N] [--out FILE]` (no root, run by
-hand, not part of the unit tests, not in CI): every profile with every blob of its devices through the criteria AC-R1 – AC-R16 of
+hand, not part of the unit tests, not in CI): every profile with every blob of its devices through the criteria AC-R1 – AC-R17 of
 `../requirements/acceptance-criteria.md`. Exit code 0 only if every selected profile passes. A report quotes values computed from
 device blobs: write it to a git-ignored place (`docs/research/raw/`).
 - **Needs** the local blob corpus (git-ignored); the assignment of driver packages to profiles is the table of
   `scripts/device-docs.py`. A profile without a blob is listed and fails the run.
 - **Parts:** `open` (AC-R1 – R5: engine and the clamp of the output stage), `loop` (AC-R6 – R9 and the report R16: engine and the
-  plant), `daemon` (AC-R10 – R15: the real daemon in control on a fake machine, `scripts/safetysim/machine.py`, built on the fake
+  plant), `daemon` (AC-R10 – R15 and R17: the real daemon in control on a fake machine, `scripts/safetysim/machine.py`, built on the fake
   sysfs of the unit tests). A run of only some parts, or with `--quick`, is not a full result.
 - **Safety of the run:** a Python audit hook (`scripts/safetysim/sandbox.py`) stops the run at any attempt to start a process, load a
   library, send an ioctl, open a socket, or open anything below `/sys`, `/dev`, `/proc`, `/run`, `/etc`, `/var`, `/boot` or

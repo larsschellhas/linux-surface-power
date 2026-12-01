@@ -187,13 +187,35 @@ With `outputs.dgpu_clock_cap_dry_run = true` (and `dgpu_clock_cap` off) the stan
 ## 7. Thermal actions (`110DF2A4/1`, `/2`) [C for the meaning, D for the Linux action]
 - **Windows:** the Surface thermal-policy driver turns `O_HOT` = 2 into the "hibernate" flag and `O_CRT` = 2 into the "critical" flag of
   the thermal zone `TPOL`; Windows then hibernates or shuts down (`../research/10-outputs.md`).
-- **Linux:** a request that holds for 5 s (one evaluation of the 5000 ms instance) starts once:
-  - `O_CRT`: `systemctl poweroff`;
-  - `O_HOT`: `systemctl hibernate`, and `systemctl suspend` if hibernation fails (it is not set up on many systems, e.g. the SB3 here).
-  The critical request wins; no hibernate is started on the way to a shutdown. The action re-arms when the request is gone.
-- **Armed only in control mode.** In dry-run the request is logged as a warning. The notifier shows a notification in both cases
-  (`monitoring.md` 4).
+- **Linux:** a request that holds for 5 s (one evaluation of the 5000 ms instance) starts its chain of commands (all `systemctl`, with
+  `--check-inhibitors=no` where nothing else is named):
+
+  | Request | 1 | 2 | 3 | 4 |
+  |---|---|---|---|---|
+  | `O_HOT` | `hibernate` | `suspend` | `poweroff` | `poweroff --force` |
+  | `O_CRT` | `poweroff` | `poweroff --force` | | |
+
+- **The exit code is not the result (since 30.11.2026).** `systemctl hibernate`, `suspend` and `poweroff` return once the job is queued
+  (`systemctl(1)`, systemd 255). Until then the daemon ran one command, took exit code 0 as success and never tried again: a
+  hibernation that failed after queuing left a hot machine running [C]. Now:
+  - A command that was refused (exit code not 0, or no answer within 10 s) is followed by the next one in the next cycle.
+  - A command that was accepted is without effect when the daemon still runs, and the request still holds, **30 s** later
+    (`O_HOT`) or **60 s** later (`O_CRT`); then the next one follows. Time asleep does not count. The last command is repeated at
+    the same interval.
+  - **A sleep that really happened** (the clock that counts sleep, `CLOCK_BOOTTIME`, ran more than 1 s ahead of `CLOCK_MONOTONIC`)
+    starts the chain again: a machine that wakes while still hot hibernates again after 5 s. A resume signal without a sleep (a sleep
+    that was given up) does not.
+  - A request that is gone for 60 s starts the chain again; after a shorter gap the chain goes on where it was.
+- **Critical wins:** while a critical request holds, nothing is done for a hot one.
+- **Order in the cycle:** the actions run before anything is written, so a failing or hanging output cannot keep them from starting.
+- **Time limit:** 10 s per command, one command per request and cycle; the unit's watchdog is 30 s.
+- **Backstop of the daemon** (`supervisor.md` 4.3): without a request of the blob, hot skin makes the daemon request hibernate itself.
+- **Armed only in control mode.** In dry-run the request is logged as a warning, once per request. The notifier shows a notification
+  in both cases (`monitoring.md` 4).
 - These two outputs count as written for the control rule (`supervisor.md` 2.6).
+- **Tests:** `tests/test_thermal_actions.py` (TA-1 – TA-17; the commands are recorded, never run) and AC-R17 of the safety suite.
+  **Not tested on a device:** that these `systemctl` calls work from the unit's sandbox, and that hibernate or suspend then really
+  happen [H].
 
 ## 8. Throttle requests (`9BBB8910`) as frequency caps [C for the meaning, D for the Linux translation, H for the device mapping]
 - **Windows:** the Surface thermal-policy driver passes one passive-cooling request in percent (100 = no throttling) to each device that the ACPI method `OPTS` of the thermal zone `TPOL` (`MSHW0187`) lists, through `PoSetThermalPassiveCooling`. `9BBB8910/62` (`O_WTMF_PARK`) is the request for the processor aggregator device (`../research/10-outputs.md` 2).

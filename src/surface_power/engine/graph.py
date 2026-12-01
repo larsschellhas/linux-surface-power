@@ -90,6 +90,28 @@ def _reaches(start: AlgorithmLine, lines: list[AlgorithmLine]) -> list[ChannelRe
     return sorted(found)
 
 
+def feeding(ref: ChannelRef, lines: list[AlgorithmLine]) -> set[ChannelRef]:
+    """Device inputs that `ref` depends on: itself, or everything read on the way to an internal node (inputs, selectors,
+    expression refs). The counterpart of `_reaches`."""
+    producers = defaultdict(list)
+    for ln in lines:
+        for o in ln.outputs:
+            if o.internal:
+                producers[o.channel].append(ln)
+    found, seen, todo = set(), set(), [ref]
+    while todo:
+        r = todo.pop()
+        if not r.internal:
+            found.add(r)
+            continue
+        if r.channel in seen:
+            continue
+        seen.add(r.channel)
+        for ln in producers[r.channel]:
+            todo.extend(_reads(ln))
+    return found
+
+
 def _expression_refs(line: AlgorithmLine) -> list[ChannelRef]:
     from ..loader.expr import Expression
     refs = []

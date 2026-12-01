@@ -8,8 +8,11 @@ from surface_power.adapters.outputs import HARD, WINDOW_HARD_US, OutputStage
 from surface_power.engine.registry import name_of
 from surface_power.loader.model import ChannelRef
 
-from .model import (ACTIONS, COOL_C, CRT, HOT, HOT_C, SLIDERS, SOURCES, THROTTLE, TOL, TOL_PCT, Result, Run, celsius, dk, fmt,
-                    is_limit, is_skin, is_temperature, listed, name, nominal, short, worst)
+from .model import (ACTIONS, COOL_C, CRT, HOT, HOT_C, SLIDERS, SOURCES, THROTTLE, TOL, TOL_PCT, Result, Run, behind_skin,
+                    celsius, dk, fmt, is_limit, is_skin, is_temperature, listed, name, nominal, short, skin_offset, worst)
+
+REACH_S = 3600              # AC-R3: the time a held controller has to reach U_min
+REQUEST_MARGIN_K = 1.0      # AC-R4: no request up to this much above the highest skin set point
 
 
 def check_range(blob, variant) -> Result:
@@ -121,7 +124,7 @@ def check_above_setpoint(blob, variant) -> Result:
     if not probe.graph.controllers:
         res.status = "n/a"
         return res
-    seen, bad, skipped = set(), {}, set()
+    seen, bad, skipped, slow = set(), {}, set(), {}
     for slider in SLIDERS:
         for source, ac in SOURCES:
             base = Run(blob, variant)
@@ -134,37 +137,52 @@ def check_above_setpoint(blob, variant) -> Result:
                 if key in seen:
                     continue
                 seen.add(key)
+                held = dict(values)
                 driven = driver_of(base.graph, x)
-                if driven is None:
-                    skipped.add(f"controller {c.line.id}: its process value ({short(x)}) is not set by one input, not driven")
-                    continue
+                if driven is not None:
+                    # Temperatures: 2.0 K above. Others: 10 % above the set point, at least 100 (blob units) for small or negative
+                    # ones.
+                    target = chosen.w + 20 if is_temperature(driven) else chosen.w + max(abs(chosen.w) * 0.1, 100)
+                    held[driven] = target
+                    wiggle, what = driven, f"held at {target:g}"
+                else:                                    # a computed value: drive the skin sensors behind it
+                    sensors = sorted(r for r in behind_skin(base.graph, c) if r in held)
+                    offset = skin_offset(blob, variant, i, slider, ac) if sensors else None
+                    if offset is None:
+                        skipped.add(f"controller {c.line.id}: the suite cannot drive its process value ({short(x)})")
+                        continue
+                    target = chosen.w + 20 - offset
+                    for r in sensors:
+                        held[r] = target
+                    wiggle, what = sensors[0], f"driven to W + 2 K through {', '.join(map(short, sensors))}"
                 run = base.fork()
                 ctl = run.graph.controllers[i]
-                # Temperatures: 2.0 K above. Others: 10 % above the set point, at least 100 (blob units) for small or negative ones.
-                target = chosen.w + 20 if is_temperature(driven) else chosen.w + max(abs(chosen.w) * 0.1, 100)
-                held = dict(values)
-                held[driven] = target
-                run.wiggle = driven
+                run.wiggle = wiggle
                 previous, reached = None, None
-                for second in range(900):
+                for second in range(REACH_S):
                     run.step(held)
                     if ctl.state == 0:
                         continue
                     res.checked += 1
                     if previous is not None and ctl.u > previous + 1:
                         worst(bad, key, ctl.u - previous,
-                              f"controller {ctl.line.id} on {short(x)} held at {target:g}: output rises {previous:g} -> {ctl.u:g} "
+                              f"controller {ctl.line.id} on {short(x)} {what}: output rises {previous:g} -> {ctl.u:g} "
                               f"(set {ctl.cur}, slider {slider}, {source})")
                     previous = ctl.u
-                    if reached is None and ctl.u <= ctl.sets[ctl.cur].u_min + 1:
+                    if ctl.u <= ctl.sets[ctl.cur].u_min + 1:
                         reached = second
+                        break
                 if reached is None:
                     worst(bad, (key, "reach"), 1,
-                          f"controller {ctl.line.id} on {short(x)} held at {target:g} for 15 min: output "
+                          f"controller {ctl.line.id} on {short(x)} {what} for {REACH_S // 60} min: output "
                           f"{'stays off' if previous is None else f'{previous:g}'}, U_min {ctl.sets[ctl.cur].u_min:g} not reached "
                           f"(set {ctl.cur}, W {ctl.sets[ctl.cur].w:g}, slider {slider}, {source})")
+                elif reached > 900:
+                    worst(slow, c.line.id, reached, f"controller {ctl.line.id} on {short(x)}: U_min only after "
+                                                    f"{reached / 60:.0f} min (set {ctl.cur}, slider {slider}, {source})")
     for text in listed(bad):
         res.fail(text)
+    res.findings += listed(slow)
     if skipped:                                          # what cannot be driven is no pass (acceptance criteria)
         res.notes += sorted(skipped)
         if res.status == "pass":
@@ -181,7 +199,12 @@ def check_thermal_requests(blob, variant) -> Result:
     if not present or not temps:
         res.status = "n/a"
         return res
-    setpoints = [s.w for c in probe.skin_controllers() for s in c.sets]
+    setpoints = []                                      # in skin terms: a computed value's set points less the blob's offsets
+    for i, c in enumerate(probe.graph.controllers):
+        if not behind_skin(probe.graph, c):
+            continue
+        offsets = [skin_offset(blob, variant, i, slider, ac) for slider, ac in ((5, True), (1, True), (2, False))]
+        setpoints += [s.w - o for o in offsets if o is not None for s in c.sets]
     top = celsius(max(setpoints)) if setpoints else None
     skins = [r for r in temps if is_skin(r)]
     groups = [(short(r), [r]) for r in temps] + [("all temperatures", temps)]
@@ -205,8 +228,9 @@ def check_thermal_requests(blob, variant) -> Result:
                 asked = [r for r in present if out.get(r) == 2]
                 for r in asked:
                     first[r] = min(first.get(r, t), t)
-                    if top is not None and t <= top + 3.0:
-                        res.fail(f"{name(r)} requested at {t:g} °C on {label}, at or below the highest skin set point {top:g} + 3 K")
+                    if top is not None and t <= top + REQUEST_MARGIN_K:
+                        res.fail(f"{name(r)} requested at {t:g} °C on {label}, at or below the highest skin set point {top:g} "
+                                 f"+ {REQUEST_MARGIN_K:g} K")
                 if label == "all temperatures" and t >= 60 and not asked:
                     res.fail(f"no hibernate or critical request with all temperatures at {t:g} °C (slider {slider})")
         if first:

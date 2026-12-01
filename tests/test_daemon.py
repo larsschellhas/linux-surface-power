@@ -192,7 +192,7 @@ class DaemonTest(unittest.TestCase):
                "110DF2A4-5995-473C-92FD-3CAC40EE2E6C,1,2"]          # placeholder input -> the default 2
         with open(self.blob, "w") as f:
             f.write(blob_text(extra=hot))
-        for flag, expected in (("--control", ["systemctl hibernate"]), ("--dry-run", [])):
+        for flag, expected in (("--control", ["systemctl hibernate --check-inhibitors=no"]), ("--dry-run", [])):
             calls = []
             d = self.start(flag)
             d.actions.runner = lambda cmd: (calls.append(" ".join(cmd)), True)[1]

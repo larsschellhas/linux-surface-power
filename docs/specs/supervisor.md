@@ -87,9 +87,9 @@ These do not depend on the blob. They are generous, so that Windows-parity behav
 
 | Rule | Trigger | Recovery |
 |---|---|---|
-| Skin hot | any SAM skin channel the blob uses as a controller input ≥ 60 °C for 10 s | below 55 °C for 60 s |
+| Skin hot | any SAM skin sensor the blob reads (`2E8B14C2/501-699`), or a temperature behind a controller, ≥ 60 °C for 10 s | below 55 °C for 60 s |
 | CPU hot | package temperature ≥ 105 °C for 10 s (TjMax is 100 °C on the SB3; the hardware already throttles there) | below 95 °C for 60 s |
-| Core inputs lost | a controller input or the slider stays invalid or held for 60 s while its source is present. A held value (`inputs.md` 7.1, 7.2: the last value of a temperature sensor or of the power mode that cannot be read) counts like an invalid one. Inputs this system does not provide from the start and absent inputs (4.1) do not count; their controllers stay OFF and the blob runs on its block defaults. An absent input that reaches a written limit counts as lost | valid and not held again for 10 s, or the input becomes absent |
+| Core inputs lost | a controller input, a temperature behind a computed controller input, or the slider stays invalid or held for 60 s while its source is present. A held value (`inputs.md` 7.1, 7.2: the last value of a temperature sensor or of the power mode that cannot be read) counts like an invalid one. Inputs this system does not provide from the start and absent inputs (4.1) do not count; their controllers stay OFF and the blob runs on its block defaults. An absent input that reaches a written limit counts as lost | valid and not held again for 10 s, or the input becomes absent |
 
 A held value can start the skin or CPU rule but never ends it: neither recovers while one of its sensors is held.
 
@@ -97,8 +97,15 @@ A temperature rule recovers only on readings: not while a core input is invalid 
 temperature (since 29.11.2026; before, a skin sensor that failed during a heat emergency ended it after 60 s, and the daemon wrote
 released limits for one cycle [M, fake sysfs]).
 
-The engine keeps running in an emergency. The skin channels are the process values of
-the blob's controllers that are temperatures; the CPU channel is the `coretemp` package temperature.
+The engine keeps running in an emergency. The CPU channel is the `coretemp` package temperature.
+
+**Computed controller inputs (since 30.11.2026).** Some blobs regulate on a computed value, not on a sensor: Pro 8, Laptop 4 Intel,
+Go 3, Laptop Go 2 and Laptop Studio 1 (a skin sensor plus offsets for posture and power mode) [C, engine graph]. The daemon follows
+every controller input back through the internal nodes to the temperatures behind it. Before, only sensors that are a controller input
+themselves counted, so for these blobs the skin rule watched nothing and a lost skin sensor was not a lost core input. On the fake
+machine with the Pro 8 blobs the daemon stayed in `control` at 65 °C skin, and 60 s after sensor 509 failed at 52 °C it released PL1
+from its lowest value to 35 W [M, fake sysfs]. By the plan's matrix none of these devices could run control then (a missing sensor
+node or output) [C].
 
 ### 4.1 Absent inputs (B13) [C Windows client lifetime, D Linux rule]
 Some inputs come from a part that can be taken off. On the Surface Book 3 the base sensors (`2E8B14C2/601-699`, SSAM target KIP `01:03:02:…`, hwmon `surface_thermal`
@@ -149,6 +156,19 @@ starts from `control` (a dry-run writes nothing):
   sensor lost during a heat emergency does not end it. EL-7 sleep restores, the ceiling stays. EL-8 foreign raise taken back,
   foreign cut left. EL-9 yielded stays. EL-10 dry-run writes nothing. EL-11 disabled MMIO copy. EL-12 held and PL3 targets, a
   firmware value of 0. EL-13 frequency caps. The dGPU cap: `tests/test_daemon.py`.
+
+### 4.3 Backstop: hibernate without the blob's request [D, 30.11.2026]
+Any watched skin sensor between **60 °C** and 125 °C for **30 s** makes the daemon request hibernate itself (`outputs.md` 7: the
+same chain, hibernate, suspend, power off). It stays quiet while the blob requests hibernate itself, and a critical request of the
+blob wins over it.
+- **Why:** every blob of the corpus requests hibernate from about 54 – 55 °C and shutdown from 56 – 60 °C, depending on the sensor
+  [C, engine, 33 blobs]. Above about 100 °C all but the two Pro 7+ blobs request nothing (outside the comparators' range) [C, engine].
+  And a defect in the engine or in the way to its outputs would otherwise leave a hot machine with lowered limits only.
+- 60 °C is the skin rule's own value; no blob requests a shutdown later than that.
+- A reading above 125 °C is taken for a broken sensor. It still starts the emergency (4).
+- After a sleep the 30 s start anew.
+- **What no rule can do:** with every skin sensor lost, nothing here can see the heat. The limits then only stay or fall (4.2), the
+  CPU rule remains, and the protection of the EC and the firmware [H].
 
 ## 5. Foreign changes (FR-S5)
 - **Detection:** before each write cycle, the output stage compares each owned target with the last value it wrote or read back. A difference beyond the hardware rounding (PL1/PL2/psys: 0.2 W) is a foreign change. A changed PL1 time window is one too.
@@ -218,6 +238,8 @@ The reference implementation uses only the Python standard library, so it does n
 - **MMIO path:** the restore before sleep includes the MMIO copy; after the resume the first cycle writes it again (`kernel-mmio-daemon.md` 7).
 - **Fallback:** without the hook, a `CLOCK_BOOTTIME − CLOCK_MONOTONIC` jump of more than 5 s counts as a resume [D]. In that case
   the firmware values are not restored before sleep.
+- **Real sleep:** a jump of more than 1 s of the same two clocks tells the thermal actions and the backstop that the machine has slept
+  (`outputs.md` 7); a resume signal alone does not.
 
 ## 8. Watchdog (FR-S3)
 - **systemd watchdog:** `Type=notify`, `WatchdogSec=30`. The loop sends `WATCHDOG=1` once per cycle, only after a complete cycle, and also while paused for sleep. 30 s lies above the kernel's 20 s limit for freezing tasks: a suspend that hangs in the freezer (seen on the SB3 with a FUSE mount, 16.11.2026) stops the loop for up to 20 s [M].
@@ -228,7 +250,7 @@ The reference implementation uses only the Python standard library, so it does n
 Once per second:
 1. Read the adapters.
 2. Run `scheduler.step(now, inputs)`.
-3. Apply the supervisor rules.
+3. Apply the supervisor rules and start the thermal actions (`outputs.md` 7), before anything is written.
 4. Apply the outputs, or log them in dry-run.
 5. Update the monitor.
 6. Notify the watchdog.

@@ -693,42 +693,5 @@ class OutputsTest(unittest.TestCase):
         self.assertEqual(self.fs.read("sys/class/powercap/intel-rapl:0/constraint_2_power_limit_uw"), before)
 
 
-class ThermalActionsTest(unittest.TestCase):
-    """O_HOT / O_CRT at 2 start hibernate / power off once, after 5 s (spec outputs 7)."""
-
-    def setUp(self):
-        from surface_power.adapters import actions
-        self.a = actions
-        self.calls = []
-        self.ok = {"systemctl hibernate": False, "systemctl suspend": True, "systemctl poweroff": True}
-        self.t = actions.ThermalActions(runner=lambda cmd: (self.calls.append(" ".join(cmd)), self.ok[" ".join(cmd)])[1])
-
-    def test_hot_falls_back_to_suspend_and_fires_once(self):
-        v = {self.a.HOT: 2, self.a.CRT: 1}
-        self.assertEqual(self.t.step(0, v, armed=True), [])
-        self.t.step(4000, v, armed=True)
-        self.assertEqual(self.calls, [])                       # not yet held for 5 s
-        ev = self.t.step(5000, v, armed=True)
-        self.assertEqual(self.calls, ["systemctl hibernate", "systemctl suspend"])
-        self.assertIn("systemctl suspend", ev[0][1])
-        self.t.step(10000, v, armed=True)
-        self.assertEqual(len(self.calls), 2)                   # once per request
-        self.t.step(11000, {self.a.HOT: 1}, armed=True)        # request gone: re-armed
-        self.t.step(12000, v, armed=True)
-        self.t.step(17000, v, armed=True)
-        self.assertEqual(len(self.calls), 4)
-
-    def test_critical_wins_and_unarmed_only_logs(self):
-        v = {self.a.HOT: 2, self.a.CRT: 2}
-        self.t.step(0, v, armed=False)
-        ev = self.t.step(5000, v, armed=False)
-        self.assertEqual(self.calls, [])
-        self.assertIn("not armed", ev[0][1])
-        t2 = self.a.ThermalActions(runner=lambda cmd: (self.calls.append(" ".join(cmd)), True)[1])
-        t2.step(0, v, armed=True)
-        t2.step(5000, v, armed=True)
-        self.assertEqual(self.calls, ["systemctl poweroff"])
-
-
 if __name__ == "__main__":
     unittest.main()

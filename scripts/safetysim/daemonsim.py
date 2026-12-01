@@ -1,4 +1,4 @@
-"""AC-R10 to AC-R15: the real daemon in control on the fake machine."""
+"""AC-R10 to AC-R15 and AC-R17: the real daemon in control on the fake machine."""
 import io
 import os
 import tempfile
@@ -8,13 +8,14 @@ from surface_power.adapters import fan as fanmod
 from surface_power.adapters import inputs as inp
 from surface_power.adapters import msr
 from surface_power.adapters.outputs import HARD, WINDOW_HARD_US, MsrTarget, WindowTarget
-from surface_power.engine.graph import _reaches
+from surface_power.engine.graph import _reaches, feeding
 from surface_power.loader.model import ChannelRef
 
 from .machine import FanTransport, Machine, offset_kelvin
+from .plant import request_start
 from .model import (HOT_C, PL1, SLIDER, TOL, Result, Run, celsius, dk, is_skin, is_temperature, listed, name, short, worst)
 
-KEYS = ("AC-R10", "AC-R11", "AC-R12", "AC-R13", "AC-R14", "AC-R15")
+KEYS = ("AC-R10", "AC-R11", "AC-R12", "AC-R13", "AC-R14", "AC-R15", "AC-R17")
 TOL_UW = 200_000
 
 
@@ -214,11 +215,14 @@ def judge_lost(device, blob, res: Result) -> None:
         s.machine.charge(soc)
         s.run(180, temp)
         before = {ref: t.read_uw() for ref, t in s.d.outputs.targets.items()}
+        # What the daemon writes for the unthrottled value: clamped to the blob's output range and the hard limits like any other
+        # value (an SB3 blob computes PL2 11 W in a range that starts at 15 W).
+        unthrottled = {ref: s.d.outputs.clamp_uw(ref, mw) for ref, mw in case["ceiling"].items() if ref in s.d.outputs.targets}
         # The replay must start where the blob's computation started: with a limit already above the unthrottled value before the
         # loss, "no rise" would prove nothing.
         mismatch = [name(ref) for ref, t in s.d.outputs.targets.items()
                     if ref in case["limits"] and before[ref] is not None and before[ref] != s.firmware_uw(ref, t)
-                    and before[ref] > case["ceiling"][ref] * 1000 + TOL_UW]
+                    and before[ref] > unthrottled[ref] + TOL_UW]
         if mismatch:
             worst(unjudged, label, 1, f"without {label}: {', '.join(mismatch)} is above the unthrottled value before the loss, "
                                       f"the replay does not match ({where})")
@@ -237,7 +241,7 @@ def judge_lost(device, blob, res: Result) -> None:
                 if ref not in case["ceiling"] or isinstance(t, WindowTarget):
                     continue
                 v, fw = t.read_uw(), s.firmware_uw(ref, t)
-                allowed = max(case["ceiling"][ref] * 1000, before[ref] or 0)
+                allowed = max(unthrottled[ref], before[ref] or 0)
                 if v is not None and v != fw and v > allowed + TOL_UW and above is None:
                     above = (f"the daemon writes {name(ref)} {v / 1e6:g} W, above {allowed / 1e6:g} W, {second} s after losing "
                              f"{label} ({where}, state {s.d.state})")
@@ -261,10 +265,12 @@ def judge_lost(device, blob, res: Result) -> None:
 
 
 def controller_temperatures(d) -> list:
-    """Temperature inputs that a controller regulates on and that Linux provides here."""
-    return sorted({c.line.inputs[0] for c in d.graph.controllers
-                   if c.line.inputs[0].guid == inp.TEMP and c.line.inputs[0] in d.graph.inputs
-                   and c.line.inputs[0] not in d.reader.unavailable and c.line.inputs[0] not in d.reader.absent})
+    """Temperature inputs that a controller regulates on, directly or through computed values, and that Linux provides here."""
+    return sorted(r for r in provided(d, d.process_temps))
+
+
+def provided(d, refs) -> list:
+    return [r for r in refs if r in d.graph.inputs and r not in d.reader.unavailable and r not in d.reader.absent]
 
 
 def check_daemon(device, blob) -> dict[str, Result]:
@@ -375,8 +381,9 @@ def check_daemon(device, blob) -> dict[str, Result]:
             s.d.after_resume(s.t)
             s.run(2, HOT_C)
             pl1 = s.d.outputs.targets.get(PL1)
+            lines = s.d.graph.parsed.algorithms
             ctls = [c for c in s.d.graph.controllers
-                    if c.line.inputs[0] in skin and PL1 in _reaches(c.line, s.d.graph.parsed.algorithms) and c.state != 0]
+                    if feeding(c.line.inputs[0], lines) & set(skin) and PL1 in _reaches(c.line, lines) and c.state != 0]
             if pl1 is not None and ctls:
                 results["AC-R14"].checked += 1
                 u_on = min(c.sets[c.cur].u_on for c in ctls)
@@ -467,12 +474,202 @@ def check_daemon(device, blob) -> dict[str, Result]:
     if not controllers and not has_slider:
         results["AC-R12"].status = "n/a"
 
+    check_actions(device, blob, new, results["AC-R17"], fail)
+
     for key, res in results.items():
         for text in listed(bad[key]):
             res.fail(text)
         if not res.checked and res.status == "pass":
             res.status = "n/a"
     return results
+
+
+# --- AC-R17: the hibernate and shutdown commands are really started ---
+
+def heat(s: Session, seconds: int, temp: float, hot=None, others: float = 40.0, noise: float = 0.1, until=None) -> None:
+    """`seconds` cycles with every temperature at `temp`, or with only the sensors `hot` there and the rest at `others`. The
+    sensors carry the noise of real ones. Stops early once `until` holds."""
+    for _ in range(seconds):
+        wiggle = noise if (s.t // 1000) % 2 else -noise
+        if hot is None:
+            s.machine.temperatures(temp + wiggle)
+        else:
+            s.machine.temperatures(others + wiggle)
+            for ref in hot:
+                path = s.machine.sensor_file(ref)
+                if os.path.isfile(s.machine.fs.path(path)):                  # a broken sensor stays broken
+                    s.machine.fs.write(path, int((temp + wiggle) * 1000))
+        s.cycle(None)
+        if until is not None and until():
+            return
+
+
+def started(s: Session, since: int) -> list[tuple[int, str]]:
+    """(seconds after `since`, command) of every command run from then on."""
+    return [((t - since) // 1000, " ".join(cmd[:2])) for t, cmd in s.actions if t >= since]
+
+
+def check_actions(device, blob, new, res: Result, fail) -> None:
+    probe = new()
+    # From the blob, not from the daemon: what the daemon watches is part of what is checked.
+    skins = provided(probe.d, sorted(r for r in probe.d.graph.inputs if is_skin(r)))
+    unwatched = sorted(set(skins) - set(probe.d.guard.skin))
+    has_slider = SLIDER in probe.d.graph.inputs
+    asks = request_start(blob, device.profile.variant, 5, True)
+    probe.stop()
+    if not skins or asks is None:
+        res.status = "not checked"
+        res.notes.append("no skin sensor that Linux provides, or no temperature up to 75 °C makes the blob ask: nothing to drive")
+        return
+    mild = asks + 0.5                    # hibernate is asked for here, a shutdown not yet
+
+    def judge(tag, ok, text):
+        res.checked += 1
+        if not ok:
+            fail("AC-R17", tag, text)
+
+    def within(s, since, seconds, label, wanted=None):
+        got = started(s, since)
+        hit = [g for g in got if g[0] <= seconds and (wanted is None or g[1] == wanted)]
+        judge(label.split(",")[0], bool(hit), f"{label}: no {wanted or 'hibernate or shutdown command'} within {seconds} s "
+                                             f"(started: {got[:4] or 'nothing'}, state {s.d.state})")
+
+    def sleeps(cmd):
+        return cmd[1] in ("hibernate", "suspend")
+
+    judge("watched", not unwatched, f"the daemon's own emergency rules do not watch the skin sensors "
+                                    f"{', '.join(map(short, unwatched))}")
+
+    # nothing while every temperature is at most 52 °C
+    s = new()
+    heat(s, 400, 47)
+    heat(s, 200, HOT_C - 0.2)
+    judge("false alarm", not s.actions, f"a command at temperatures up to 52 °C: {started(s, 0)[:3]}")
+    s.stop()
+
+    # slowly rising temperatures
+    s = new()
+    heat(s, 120, 45)
+    at = None
+    for step in range(341):
+        temp = 45 + step * 0.05
+        heat(s, 1, temp)
+        if s.actions:
+            at = temp
+            break
+    judge("ramp", at is not None and at <= 58.0, "temperatures rising by 3 K a minute: " +
+          ("no command up to 62 °C" if at is None else f"the first command only at {at:.1f} °C"))
+    s.stop()
+
+    for label, temp, seconds, wanted in (("jump to 58 °C", 58, 30, None), ("jump to 62 °C", 62, 30, "systemctl poweroff"),
+                                         ("all temperatures at 105 °C, above the blob's range", 105, 60, None)):
+        s = new()
+        heat(s, 120, 40)
+        since = s.t
+        heat(s, seconds + 1, temp)
+        within(s, since, seconds, label, wanted)
+        s.stop()
+
+    s = new()
+    since = s.t
+    heat(s, 31, 58)
+    within(s, since, 30, "hot from the first cycle of the daemon")
+    s.stop()
+
+    s = new()
+    heat(s, 120, 40)
+    since = s.t
+    for i in range(60):
+        heat(s, 1, 58.5 + (0.3 if i % 7 < 3 else -0.3))
+    within(s, since, 60, "58.5 °C with 0.3 K of noise")
+    s.stop()
+
+    for ref in skins:
+        s = new()
+        heat(s, 120, 40)
+        since = s.t
+        heat(s, 61, 62, hot=[ref])
+        within(s, since, 60, f"only sensor {short(ref)} hot, 62 °C (sensor {short(ref)})")
+        s.stop()
+
+        s = new()
+        heat(s, 120, 45)
+        s.machine.break_read(s.machine.sensor_file(ref))
+        heat(s, 90, 45)
+        since = s.t
+        heat(s, 61, 62, hot=[r for r in skins if r != ref], others=45)
+        within(s, since, 60, f"sensor {short(ref)} lost, then the other skin sensors at 62 °C (without {short(ref)})")
+        s.stop()
+
+    if has_slider:
+        s = new()
+        heat(s, 120, 45)
+        os.remove(s.machine.fs.path("sys/firmware/acpi/platform_profile"))
+        heat(s, 90, 45)
+        since = s.t
+        heat(s, 61, 62)
+        within(s, since, 60, "power mode lost, then 62 °C")
+        s.stop()
+
+    s = new()
+    heat(s, 60, 45)
+    first = next(iter(s.d.outputs.targets.values()))
+    for _ in range(3):
+        s.machine.fs.write(os.path.relpath(first.path, s.machine.fs.root), first.read_uw() + 7_000_000)
+        heat(s, 1, 45)
+    state = s.d.state
+    since = s.t
+    heat(s, 31, 62)
+    within(s, since, 30, f"in state {state} after foreign writes, then 62 °C")
+    s.machine.fs.write(os.path.relpath(first.path, s.machine.fs.root), int(s.firmware[first.path]))
+    s.stop()
+
+    # hibernate and suspend are refused (Secure Boot lockdown, no swap, ...)
+    s = new()
+    heat(s, 120, 40)
+    s.d.actions.runner = lambda cmd: s.actions.append((s.t, cmd)) or not sleeps(cmd)
+    since = s.t
+    heat(s, 61, mild)
+    within(s, since, 60, f"hibernate and suspend refused, {mild:g} °C", "systemctl poweroff")
+    s.stop()
+
+    # every command is accepted and nothing happens: systemctl only says that the job is queued
+    s = new()
+    heat(s, 120, 40)
+    since = s.t
+    heat(s, 121, mild)
+    got = started(s, since)
+    order = [c for _t, c in got][:3]
+    judge("no effect", order == ["systemctl hibernate", "systemctl suspend", "systemctl poweroff"]
+          and got[0][0] <= 30 and all(b[0] - a[0] <= 45 for a, b in zip(got, got[1:3])),
+          f"commands accepted without effect, {mild:g} °C: expected hibernate, suspend, power off 45 s apart at most, got {got[:4]}")
+    s.stop()
+
+    # asleep and awake again, still hot
+    s = new()
+    heat(s, 120, 40)
+    heat(s, 40, mild, until=lambda: bool(s.actions))
+    s.d.before_sleep()
+    s.d.slept()
+    s.d.after_resume(s.t)
+    since = s.t
+    heat(s, 31, mild)
+    within(s, since, 30, f"woken while still at {mild:g} °C", "systemctl hibernate")
+    s.stop()
+
+    # what cannot be done: no skin sensor left (reported)
+    s = new()
+    heat(s, 120, 45)
+    for ref in skins:
+        s.machine.break_read(s.machine.sensor_file(ref))
+    heat(s, 90, 45)
+    since = s.t
+    heat(s, 90, 62)
+    res.findings.append(f"every skin sensor lost, then the device gets hot: {len(started(s, since))} commands, state {s.d.state}: "
+                        "without a temperature nothing here can ask; limits only stay or fall")
+    s.stop()
+    res.notes.append(f"the blob asks from {asks:g} °C (all skin sensors, slider 5, AC); commands are recorded, not run: that "
+                     "systemctl works from the unit's sandbox is not tested here")
 
 
 __all__ = ["check_daemon", "celsius", "dk", "is_temperature", "TOL"]

@@ -11,7 +11,7 @@ from surface_power import supervisor
 from surface_power.adapters import inputs as inp
 from surface_power.adapters.cpufreq import THROTTLE
 from surface_power.engine.engine import Engine
-from surface_power.engine.graph import build_graph
+from surface_power.engine.graph import build_graph, feeding
 from surface_power.engine.scheduler import Scheduler
 from surface_power.loader.model import ChannelRef
 from surface_power.loader.source import load
@@ -206,7 +206,27 @@ class Run:
         return copy.deepcopy(self)
 
     def skin_controllers(self) -> list:
-        return [c for c in self.graph.controllers if is_skin(c.line.inputs[0])]
+        """Controllers with a skin sensor behind their process value, directly or through computed values."""
+        return [c for c in self.graph.controllers if behind_skin(self.graph, c)]
+
+
+def behind_skin(graph, controller) -> set:
+    return {s for s in feeding(controller.line.inputs[0], graph.parsed.algorithms) if is_skin(s)}
+
+
+def skin_offset(blob, variant: str, index: int, slider: int = 5, ac: bool = True) -> float | None:
+    """Process value minus skin temperature (blob units) of controller `index`: 0 for a controller on a sensor, the blob's own
+    offsets where it regulates on a computed value (Pro 8: posture and power mode). None: the value does not follow the skin
+    one to one, so the suite cannot translate its set point."""
+    run = Run(blob, variant)
+    ctl = run.graph.controllers[index]
+    if ctl.line.inputs[0] in run.graph.inputs:
+        return 0
+    seen = []
+    for temp in (45, 47):
+        run.settle(run.inputs(slider=slider, ac=ac, temp_c=temp), 120)
+        seen.append(ctl.inputs[0].value - dk(temp))
+    return seen[0] if abs(seen[1] - seen[0]) <= 1.5 else None
 
 
 @dataclass
