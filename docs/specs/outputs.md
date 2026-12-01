@@ -1,6 +1,6 @@
 # Spec: output adapters
 
-Version 0.4, 01.12.2026 (0.4: section 7, the thermal actions after the device test, plan B23; 0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
+Version 0.4, 01.12.2026 (0.4: section 6, the stand-in raises its cap in proportion to the error, plan B22; section 7, the thermal actions after the device test, plan B23; 0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
 
 ## 1. Single write path (NFR-2)
 All limit writes go through one function, `OutputStage.apply(values)`, where `values` maps a channel to its rounded engine value (`engine.md` 6). For each channel it does:
@@ -142,7 +142,7 @@ sets the cap through a helper (`dgpu-standin-service.md`; tested under the units
 This stand-in uses that cap to regulate the **measured** dGPU power to the blob's output 201. It restores the Windows
 *behaviour* (G-1) with a different *mechanism*, so it is a named deviation (DO-1). It is enabled per device profile
 (`[outputs] dgpu_clock_cap = true`). It is on in the SB3 profile: without it the Linux driver lets the dGPU draw 65 W,
-while no Windows state in the SB3 blob allows more than 50 W.
+while on the Surface PSU and in the slider states the SB3 blob asks for at most 50 W. **Corrected 01.12.2026:** it does not cap at 50 W in every state: with a 65 W USB-C supply it asked for 44.9 – 59.3 W [M], and its range goes to 70 W [C] (`../knowledge/sb3-dgpu-clock.md`).
 
 - **When NVML is asked (idle gate, since 26.11.2026, B15):** every NVML query restarts the GPU's idle timer [M]. All of them, also the
   dGPU sensors' (`inputs.md` 8.10), go through one idle gate (`dgpu-standin-service.md` 4): none while the GPU is runtime-suspended,
@@ -152,11 +152,27 @@ while no Windows state in the SB3 blob allows more than 50 W.
 - **Cap persistence:** a cap set while the GPU is awake stays in force across D3cold [M]. While the GPU sleeps or in the pause, the stand-in does nothing and keeps its last cap. If the device is gone (base detached), it forgets the cap [H].
 - **Control law [D], once per sample (every 2 s, while the gate samples).** The blob gives only the target. On Windows, the NVIDIA driver enforces the limit with its own internal loop, so there is no Windows model for these parameters. They were chosen from the SB3 clock-cap measurement:
   - Inputs: the measured power `P` (NVML power usage, W) and the target `T` (output 201, W).
-  - If `P > T + 0.5 W`: lower the cap by `k · (P − T)`, at least one step.
-  - If `P < T − 2 W` and the GPU runs at the cap (clock ≥ cap − 30 MHz): raise the cap by one step of 15 MHz.
+  - If `P > T + 0.5 W`: lower the cap by `k_down · (P − T)`, at least one step, starting from the lower of cap and measured clock.
+  - If `P < T − 2 W` and the GPU runs at the cap (clock ≥ cap − 30 MHz): raise the cap by `k_up · (T − P)`.
+    With a band of 2 W below the target this is always at least one step.
   - Otherwise: hold.
-  - `k = 20 MHz/W`, from the SB3 measurement: about 10 MHz/W between 900 and 1300 MHz, doubled for a fast first approach.
-  - The cap stays within the supported clock range. It is rounded to 15 MHz steps.
+  - `k_down = 20 MHz/W`, `k_up = 10 MHz/W` (since 01.12.2026; before that a raise was one step of 15 MHz per sample, whatever the error).
+  - The cap stays within the supported clock range. It is rounded to 15 MHz steps. The floor of 300 MHz is the lowest graphics clock the SB3's
+    GTX 1660 Ti lists (`../knowledge/sb3-dgpu-clock.md`); it is a constant of the code (`MIN_CLOCK_MHZ`), not asked of the driver. A target below
+    what the GPU draws at the floor is not reached.
+- **Why these gains** [M for the figures, `../knowledge/sb3-dgpu-clock.md`; D for the choice]. The result of an integrating law on this plant is
+  set by two figures of the SB3: the power follows a cap change within 0.5 s, so the next sample reads the new cap's power; the slope over the cap
+  is 15 – 57 MHz/W under the tested load (about 30 – 60 in a game climb). A raise does not overshoot while `k_up` is not above the smallest slope.
+  `k_up = 10` keeps room for a steeper load. Lowering keeps the stronger gain (protective direction): near the smallest slope it goes somewhat
+  below the target and is raised again. A proportional part was not added: the plant has no dynamics at the sample time that it could act on.
+  - The former law needed about 2 min 45 s from a cap of 300 MHz to a target of 50 W in a game [M, 01.12.2026]. On the two measured curves the
+    new law is in the band at the 8th sample after the target is raised, without exceeding it (`tests/test_gpu.py`, static curves [H for the
+    device]; at 2.5 s per sample, as observed, about 18 s).
+  - **If the power reading lagged by two samples, this gain would oscillate** [H, simulation]; the measurement rules that out for the tested load only.
+  - **Consequence:** under a light load that still runs at the cap clock the cap now opens within a few samples (3 samples from 1290 MHz at 20 W
+    against 50 W, before 54 [H, constructed load]). A heavy load that follows runs without a cap until the next sample (about 63 W on the SB3),
+    then is lowered again. The former law did the same after a longer light phase.
+  - **On the SB3, under the installed unit, in a game** [M, 01.12.2026]: 48 W 16 – 18 s after a target of 50 W from the floor; no oscillation (`../knowledge/sb3-dgpu-clock.md`).
   - If `T` is at least the GPU's own default power limit, the cap is released.
 - **Release:** the cap is removed when:
   - the daemon stops;
@@ -177,7 +193,7 @@ while no Windows state in the SB3 blob allows more than 50 W.
 ### 6.1 Other devices (Laptop Studio 1 and 2) [C for the blob and the Windows driver, H for the rest]
 The stand-in is generic (first NVIDIA display controller, NVML limits), but everything measured about it is from the SB3's GTX 1660 Ti.
 It is therefore off in every other profile.
-- **What is not known:** whether the Laptop Studio GPU (Ampere, Ada) takes the clock cap; the MHz-per-watt slope (the 20 MHz/W gain is the SB3's); whether `nvmlDeviceSetPowerManagementLimit` works there (on the SB3 NVML reports a range of 1 to 65 W and still refuses every write [M], so the range proves nothing).
+- **What is not known:** whether the Laptop Studio GPU (Ampere, Ada) takes the clock cap; the MHz-per-watt slope and the delay of the power reading (both gains are the SB3's); whether `nvmlDeviceSetPowerManagementLimit` works there (on the SB3 NVML reports a range of 1 to 65 W and still refuses every write [M], so the range proves nothing).
 - **What Windows does with 201 there:** on the Laptop Studio driver the numeric dGPU limit is not 201 alone. The GPU power controller of the 2.149 driver treats 201 as an on/off request, takes a shared budget (205) and a current limit (208) through ACPI methods, and sends a power value to the GPU through NVIDIA's private control device only for 202 (constant 100 W in every blob). The older SB3 driver (2.43) sends 201 itself as the power limit. The Laptop Studio 1 driver was not available [C for 2.149 and 2.43, H for the mapping of the five outputs]. So a clock cap that follows 201 on the Laptop Studio is a model of the blob's intent, not a copy of what Windows does (`../research/14-laptop-studio-dgpu.md`).
 - **Check before trying:** `python3 -I scripts/dgpu-probe.py --wake` (read-only; `--try-limit` and `--try-cap PCT` write and need root) reports what the driver says and, with `--try-cap`, measures the cap against load, always removing it afterwards.
 

@@ -19,7 +19,7 @@ from .adapters import gpu
 
 SOCKET = "/run/surface-gpu-clock/sock"
 PROTOCOL = 1
-MIN_MHZ = 300
+MIN_MHZ = gpu.MIN_CLOCK_MHZ
 MAX_REQUEST = 32
 CLIENT_TIMEOUT_S = 2.0
 REQUEST = re.compile(rb"(ping|reset|cap [0-9]{1,5})\n")

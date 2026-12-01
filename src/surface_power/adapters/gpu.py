@@ -21,7 +21,12 @@ from dataclasses import dataclass
 from typing import Callable
 
 STEP_MHZ = 15             # clock granularity of the GTX 1660 Ti (supported clocks in 15 MHz steps) [M]
-GAIN_MHZ_PER_W = 20.0     # ~10 MHz/W measured between 900 and 1300 MHz, doubled for a fast first approach [M]
+MIN_CLOCK_MHZ = 300       # lowest graphics clock the SB3's GTX 1660 Ti lists, and so the floor of every cap [M]
+# Gains, from the step test of 01.12.2026 (docs/knowledge/sb3-dgpu-clock.md): the power follows a cap change within 0.5 s, and
+# the slope over the cap is 15 to 57 MHz per watt. A raise stays below the target while its gain is not above the smallest
+# slope; 10 leaves room for a load with a steeper curve. Lowering is the protective direction and is twice as strong.
+GAIN_DOWN_MHZ_PER_W = 20.0
+GAIN_UP_MHZ_PER_W = 10.0
 BAND_ABOVE_W = 0.5        # lower the cap above target + 0.5 W
 BAND_BELOW_W = 2.0        # raise the cap below target - 2 W
 AT_CAP_MHZ = 30           # "running at the cap": clock >= cap - 30 MHz
@@ -103,11 +108,12 @@ def next_cap(cap: int | None, power: float, target: float, clock: int, lo: int, 
     ref = cap if cap is not None else hi
     if power > target + BAND_ABOVE_W:
         base = min(ref, clock)                      # start from where the GPU actually runs
-        new = _round_step(base - GAIN_MHZ_PER_W * (power - target))
+        new = _round_step(base - GAIN_DOWN_MHZ_PER_W * (power - target))
         new = min(new, base - STEP_MHZ) if cap is not None else new
         return max(lo, new)
     if cap is not None and power < target - BAND_BELOW_W and clock >= cap - AT_CAP_MHZ:
-        new = cap + STEP_MHZ
+        # Never less than one step: the error is above BAND_BELOW_W, and BAND_BELOW_W * GAIN_UP_MHZ_PER_W >= STEP_MHZ.
+        new = _round_step(cap + GAIN_UP_MHZ_PER_W * (target - power))
         return None if new >= hi else new
     return cap
 
@@ -153,7 +159,7 @@ class Nvml:
         return Sample(power_w=self._uint("nvmlDeviceGetPowerUsage") / 1000,
                       clock_mhz=self._uint("nvmlDeviceGetClockInfo", graphics),
                       default_limit_w=self._uint("nvmlDeviceGetPowerManagementDefaultLimit") / 1000,
-                      min_clock_mhz=300,            # lowest supported graphics clock on the SB3 [M]
+                      min_clock_mhz=MIN_CLOCK_MHZ,  # not asked of the driver
                       max_clock_mhz=self._uint("nvmlDeviceGetMaxClockInfo", graphics),
                       util_pct=self._utilization())
 
@@ -201,7 +207,7 @@ class Nvml:
         self._call("nvmlDeviceSetPowerManagementLimit", self.dev, ctypes.c_uint(mw))
 
     def set_cap(self, max_mhz: int) -> None:
-        self._call("nvmlDeviceSetGpuLockedClocks", self.dev, ctypes.c_uint(300), ctypes.c_uint(max_mhz))
+        self._call("nvmlDeviceSetGpuLockedClocks", self.dev, ctypes.c_uint(MIN_CLOCK_MHZ), ctypes.c_uint(max_mhz))
 
     def reset_cap(self) -> None:
         self._call("nvmlDeviceResetGpuLockedClocks", self.dev)

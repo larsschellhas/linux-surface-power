@@ -75,12 +75,70 @@ class ControlLawTest(unittest.TestCase):
         self.assertEqual(gpu.next_cap(1260, power=49.0, target=50.0, clock=1260, lo=300, hi=2100), 1260)
 
     def test_raise_only_when_running_at_the_cap(self):
-        self.assertEqual(gpu.next_cap(1260, power=45.0, target=50.0, clock=1255, lo=300, hi=2100), 1275)
+        self.assertEqual(gpu.next_cap(1260, power=45.0, target=50.0, clock=1255, lo=300, hi=2100), 1305)
         self.assertEqual(gpu.next_cap(1260, power=45.0, target=50.0, clock=900, lo=300, hi=2100), 1260)   # light load
+
+    def test_raise_is_proportional_to_the_error(self):
+        # 30 W against 50 W: 10 MHz/W * 20 W = 200 MHz above the cap, rounded to 15 MHz.
+        self.assertEqual(gpu.next_cap(600, power=30.0, target=50.0, clock=600, lo=300, hi=2100), 795)
+        # The step starts from the cap, not from a clock slightly below it.
+        self.assertEqual(gpu.next_cap(600, power=30.0, target=50.0, clock=570, lo=300, hi=2100), 795)
+
+    def test_every_raise_is_at_least_one_step(self):
+        self.assertEqual(gpu.next_cap(1260, power=47.99, target=50.0, clock=1260, lo=300, hi=2100), 1275)
+        self.assertEqual(gpu.next_cap(1260, power=48.0, target=50.0, clock=1260, lo=300, hi=2100), 1260)   # band edge: hold
+
+    def test_a_large_raise_up_to_the_maximum_releases_the_cap(self):
+        self.assertIsNone(gpu.next_cap(1900, power=20.0, target=50.0, clock=1900, lo=300, hi=2100))
 
     def test_limits(self):
         self.assertEqual(gpu.next_cap(315, power=80.0, target=10.0, clock=315, lo=300, hi=2100), 300)
         self.assertIsNone(gpu.next_cap(2100, power=20.0, target=50.0, clock=2100, lo=300, hi=2100))   # cap released
+
+
+# Power over the clock cap of the SB3's GTX 1660 Ti under one ffmpeg load, caps rising (GPU 49-75 degC) and falling
+# (63-86 degC) [M, 01.12.2026, docs/knowledge/sb3-dgpu-clock.md]; above 1470 MHz the reading without a cap.
+CURVE_CAPS = (300, 360, 450, 600, 750, 900, 1050, 1200, 1290, 1380, 1470, 2100)
+CURVES = {"cold": (20.6, 24.2, 25.8, 28.1, 30.6, 33.1, 37.3, 43.4, 48.0, 53.6, 60.5, 64.5),
+          "hot": (22.3, 26.1, 27.6, 30.6, 33.9, 37.7, 42.9, 49.7, 53.5, 57.4, 62.4, 64.5)}
+
+
+def curve_power(curve, cap):
+    points = list(zip(CURVE_CAPS, CURVES[curve]))
+    for (a, pa), (b, pb) in zip(points, points[1:]):
+        if cap <= b:
+            return pa + (pb - pa) * (cap - a) / (b - a)
+    return points[-1][1]
+
+
+class ClosedLoopTest(unittest.TestCase):
+    """The control law against the measured static curves. The power read at a sample is that of the cap set at the sample
+    before: the power follows a cap change within 0.5 s [M], the stand-in samples every 2 s."""
+
+    def run_loop(self, curve, start, target, samples=40):
+        cap, powers = start, []
+        for _ in range(samples):
+            power = curve_power(curve, cap if cap is not None else 2100)
+            powers.append(power)
+            cap = gpu.next_cap(cap, power, target, cap if cap is not None else 2100, 300, 2100)
+        return powers
+
+    def in_band(self, power, target):
+        return target - gpu.BAND_BELOW_W <= power <= target + gpu.BAND_ABOVE_W
+
+    def test_reaches_a_raised_target_within_eight_samples_without_overshoot(self):
+        for curve in CURVES:
+            for start, target in ((300, 50.0), (600, 45.0)):
+                powers = self.run_loop(curve, start, target)
+                self.assertTrue(all(self.in_band(p, target) for p in powers[8:]), (curve, start, powers[:12]))
+                self.assertLessEqual(max(powers), target + gpu.BAND_ABOVE_W, (curve, start))
+
+    def test_a_lowered_target_settles_without_falling_below_the_band(self):
+        for curve in CURVES:
+            for target in (40.0, 30.0):
+                powers = self.run_loop(curve, 1290, target)
+                self.assertTrue(all(self.in_band(p, target) for p in powers[8:]), (curve, target, powers[:12]))
+                self.assertGreaterEqual(min(powers), target - gpu.BAND_BELOW_W, (curve, target))
 
 
 class CapabilitiesTest(unittest.TestCase):
