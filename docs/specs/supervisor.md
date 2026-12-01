@@ -159,7 +159,7 @@ starts from `control` (a dry-run writes nothing):
 
 ### 4.3 Backstop: hibernate without the blob's request [D, 30.11.2026]
 Any watched skin sensor between **60 °C** and 125 °C for **30 s** makes the daemon request hibernate itself (`outputs.md` 7: the
-same chain, hibernate, suspend, power off). It stays quiet while the blob requests hibernate itself, and a critical request of the
+same chain: hibernate where set up, suspend, power off). It stays quiet while the blob requests hibernate itself, and a critical request of the
 blob wins over it.
 - **Why:** every blob of the corpus requests hibernate from about 54 – 55 °C and shutdown from 56 – 60 °C, depending on the sensor
   [C, engine, 33 blobs]. Above about 100 °C all but the two Pro 7+ blobs request nothing (outside the comparators' range) [C, engine].
@@ -238,7 +238,7 @@ The reference implementation uses only the Python standard library, so it does n
 - **MMIO path:** the restore before sleep includes the MMIO copy; after the resume the first cycle writes it again (`kernel-mmio-daemon.md` 7).
 - **Fallback:** without the hook, a `CLOCK_BOOTTIME − CLOCK_MONOTONIC` jump of more than 5 s counts as a resume [D]. In that case
   the firmware values are not restored before sleep.
-- **Real sleep:** a jump of more than 1 s of the same two clocks tells the thermal actions and the backstop that the machine has slept
+- **Real sleep:** a jump of more than 1 s of the same two clocks tells the thermal actions and the backstop that the machine has slept A hibernation that failed makes the same jump, so the thermal actions take it only as "that command had its turn" (`outputs.md` 7).
   (`outputs.md` 7); a resume signal alone does not.
 
 ## 8. Watchdog (FR-S3)

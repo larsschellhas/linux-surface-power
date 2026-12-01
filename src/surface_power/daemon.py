@@ -22,7 +22,7 @@ import time
 
 from . import monitor, supervisor
 from .adapters import inputs as inp
-from .adapters.actions import HOT, ThermalActions
+from .adapters.actions import HOT, ThermalActions, hibernation_set_up, runner_for
 from .adapters.cpufreq import THROTTLE, ThrottleStage
 from .adapters import notneeded
 from .adapters.prochot import BATT_MODE, ProchotStage
@@ -215,7 +215,10 @@ class Daemon:
         self.dgpu_note = ""
         written = set(self.outputs.targets)
         # Thermal-policy actions (hibernate / power off, spec outputs 7): handled wherever the blob has them.
-        self.actions = ThermalActions()
+        hibernate = hibernation_set_up(root, args.run_dir)
+        self.actions = ThermalActions(runner=runner_for(root), hibernate=hibernate)
+        self.log("notice", "thermal actions: a hot request starts with hibernate" if hibernate else
+                 "thermal actions: hibernation is not set up (no resume device at boot): a hot request starts with suspend")
         written |= self.actions.channels & set(self.graph.outputs)
         written |= {r for r in throttle_refs if self.throttle.has_target(r)}
         written |= {r for r in fan_refs if self.fan.has_path(r)}

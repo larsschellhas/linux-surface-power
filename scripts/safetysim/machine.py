@@ -57,10 +57,11 @@ class EcTransport:
 
 
 class Machine:
-    def __init__(self, device, blob_refs):
+    def __init__(self, device, blob_refs, resume: str = "259:2"):
         self.device, self.refs = device, set(blob_refs)
         self.ec = EcTransport()
         self.fs = fs = FakeSys()
+        fs.write("sys/power/resume", resume)         # a resume device: hibernation is set up ("0:0": it is not)
         p = device.profile
         fs.write("sys/class/dmi/id/product_name", p.product or "Surface")
         fs.write("sys/class/dmi/id/product_sku", p.sku[0] if p.sku else "Surface_sim")

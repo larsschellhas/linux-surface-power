@@ -4,6 +4,7 @@ import io
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from fakesys import FakeSys
 from helpers import SYSTEM, TEMP, VN, BlobBuilder, G
@@ -47,9 +48,9 @@ class ChainTest(unittest.TestCase):
 
     def test_ta2_a_command_without_effect_is_followed_by_the_next_one(self):
         """systemctl returns once the job is queued: accepted does not mean asleep."""
-        events = self.run_for(200, HOT)
+        events = self.run_for(400, HOT)
         self.assertEqual(self.calls[:5], [HIB, SUS, OFF, FORCE, FORCE])
-        self.assertEqual(self.times[:5], [5000, 35000, 65000, 95000, 125000])
+        self.assertEqual(self.times[:5], [5000, 95000, 185000, 275000, 365000])
         self.assertTrue(any("had no effect" in text for _p, text in events))
 
     def test_ta3_a_refused_command_is_followed_in_the_next_cycle(self):
@@ -63,16 +64,29 @@ class ChainTest(unittest.TestCase):
         self.assertEqual(self.calls, [HIB, SUS, OFF, FORCE, FORCE, FORCE, FORCE])
         self.assertEqual(self.times, [5000, 6000, 7000, 8000, 38000, 68000, 98000])
 
-    def test_ta5_after_real_sleep_a_request_that_still_holds_starts_again(self):
+    def test_ta5_after_a_sleep_or_a_failed_attempt_the_next_command_follows(self):
+        """SB3, 01.12.2026: a hibernation that failed to write its image moved the clock that counts sleep like a real one. The
+        daemon started again at hibernate and would never have reached suspend."""
+        for _ in range(4):
+            self.run_for(8, HOT)
+            self.t.slept()
+        self.assertEqual((self.calls, self.times), ([HIB, SUS, OFF, FORCE], [5000, 13000, 21000, 29000]))
+
+    def test_ta20_after_waking_the_chain_starts_over_only_once_the_request_was_gone_for_60_s(self):
         self.run_for(8, HOT)
         self.t.slept()
+        self.run_for(61, CALM)
         self.run_for(8, HOT)
-        self.assertEqual((self.calls, self.times), ([HIB, HIB], [5000, 13000]))
+        self.assertEqual(self.calls, [HIB, HIB])
+        self.t.slept()
+        self.run_for(50, CALM)                   # shorter: the same heat
+        self.run_for(8, HOT)
+        self.assertEqual(self.calls, [HIB, HIB, SUS])
 
     def test_ta6_a_short_gap_in_the_request_does_not_restart_the_chain_a_long_one_does(self):
         self.run_for(8, HOT)
         self.run_for(50, CALM)
-        self.run_for(8, HOT)
+        self.run_for(40, HOT)                    # the chain goes on: 90 s after the first command the second follows
         self.assertEqual(self.calls, [HIB, SUS])
         self.run_for(61, CALM)
         self.run_for(8, HOT)
@@ -93,6 +107,16 @@ class ChainTest(unittest.TestCase):
         events = self.run_for(100, CRT, armed=False)
         self.assertEqual(self.calls, [])
         self.assertEqual(len([e for e in events if "not armed" in e[1]]), 1, events)
+
+    def test_ta19_a_suspend_that_still_waits_is_not_overtaken_by_a_power_off(self):
+        """On the SB3 a suspend started up to 33 s after the command: logind lets programs delay it by 30 s, and the daemon
+        went on running that long [M, journal of 01.12.2026]. Before, the power-off followed after 30 s."""
+        self.refused = {HIB}                     # no hibernation there: suspend is the accepted command
+        self.run_for(66, HOT)                    # suspend asked at 6 s; 60 s later the daemon is still running
+        self.assertEqual(self.calls, [HIB, SUS])
+        self.run_for(40, HOT)
+        self.assertEqual(self.calls, [HIB, SUS, OFF])
+        self.assertEqual(self.times[2] - self.times[1], 90000)
 
     def test_ta10_a_command_may_not_outlast_the_watchdog(self):
         with open(os.path.join(os.path.dirname(__file__), "..", "packaging", "systemd", "surface-powerd.service")) as f:
@@ -124,6 +148,7 @@ class DaemonTest(unittest.TestCase):
         self.blob = os.path.join(self.run.name, "blob.txt")
         self.calls = []
         self.t = 0
+        self.fs.write("sys/power/resume", "259:2\n")          # a machine on which hibernation is set up
         self.fs.write(self.S509, 30000)
 
     def tearDown(self):
@@ -131,11 +156,14 @@ class DaemonTest(unittest.TestCase):
         self.run.cleanup()
         self.state.cleanup()
 
-    def start(self, text, flag="--control"):
+    def args(self, text, flag):
         with open(self.blob, "w") as f:
             f.write(text)
-        args = ["--root", self.fs.root, "--blob", self.blob, "--run-dir", self.run.name, "--state-dir", self.state.name,
+        return ["--root", self.fs.root, "--blob", self.blob, "--run-dir", self.run.name, "--state-dir", self.state.name,
                 "--no-ec", flag]
+
+    def start(self, text, flag="--control"):
+        args = self.args(text, flag)
         d = daemon.Daemon(daemon.parse_args(args), monitor.Journal(stream=io.StringIO()))
         d.actions.runner = lambda cmd: self.calls.append((self.t, " ".join(cmd))) or True
         return d
@@ -174,7 +202,7 @@ class DaemonTest(unittest.TestCase):
         self.go(d, 10)
         self.assertEqual([c for _t, c in self.calls], [HIB])
         self.assertLessEqual(self.calls[0][0], 36000)
-        self.go(d, 60)                                   # the fake does not sleep: the chain goes on
+        self.go(d, 185)                                  # the fake does not sleep: the chain goes on
         self.assertEqual([c for _t, c in self.calls], [HIB, SUS, OFF])
         d.stop()
 
@@ -191,7 +219,8 @@ class DaemonTest(unittest.TestCase):
         self.assertEqual(self.calls, [])
         d.stop()
 
-    def test_ta16_after_real_sleep_hot_skin_is_acted_on_again(self):
+    def test_ta16_a_failed_hibernation_is_followed_by_suspend(self):
+        """The order of events of the failed hibernation: pause, the sleep clock moves, resume. The skin is still hot."""
         d = self.start(blob_text())
         self.go(d, 40, 61)
         d.before_sleep()
@@ -200,8 +229,35 @@ class DaemonTest(unittest.TestCase):
         self.go(d, 29)
         self.assertEqual(len(self.calls), 1)             # the 30 s of the backstop start anew
         self.go(d, 10)
-        self.assertEqual([c for _t, c in self.calls], [HIB, HIB])
+        self.assertEqual([c for _t, c in self.calls], [HIB, SUS])
         d.stop()
+
+    def test_ta21_without_a_resume_device_hibernation_is_not_tried(self):
+        self.fs.write("sys/power/resume", "0:0\n")
+        d = self.start(blob_text())
+        self.go(d, 40, 61)
+        self.assertEqual([c for _t, c in self.calls], [SUS])
+        self.assertFalse(d.actions.status()["hibernate"])
+        self.go(d, 100)
+        self.assertEqual([c for _t, c in self.calls], [SUS, OFF])
+        d.stop()
+
+    def test_ta22_what_the_boot_set_up_counts_also_after_an_attempt_has_written_the_resume_device(self):
+        """systemctl hibernate writes /sys/power/resume itself: read again later it would say that hibernation is set up."""
+        self.fs.write("sys/power/resume", "0:0\n")
+        self.assertFalse(actions.hibernation_set_up(self.fs.root, self.run.name))
+        self.fs.write("sys/power/resume", "252:0\n")
+        self.assertFalse(actions.hibernation_set_up(self.fs.root, self.run.name))
+        with tempfile.TemporaryDirectory() as next_boot:
+            self.assertTrue(actions.hibernation_set_up(self.fs.root, next_boot))
+
+    def test_ta22_resume_on_the_command_line_counts_and_noresume_wins(self):
+        self.fs.write("sys/power/resume", "0:0\n")
+        for line, expected in (("root=x resume=UUID=ab quiet", True), ("root=x resume=UUID=ab noresume", False),
+                               ("root=x quiet", False)):
+            self.fs.write("proc/cmdline", line + "\n")
+            with tempfile.TemporaryDirectory() as boot:
+                self.assertEqual(actions.hibernation_set_up(self.fs.root, boot), expected, line)
 
     def test_ta17_a_failing_write_does_not_keep_the_action_from_starting(self):
         d = self.start(blob_text())
@@ -220,7 +276,30 @@ class DaemonTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 d.cycle(self.t)
             self.t += 1000
-        self.assertIn(HIB, [c for _t, c in self.calls])
+        self.assertIn(SUS, [c for _t, c in self.calls])          # hibernate had its turn before slept()
+
+
+class RealCommandTest(DaemonTest):
+    """TA-18: a daemon on a fake machine keeps its default runner here on purpose; the process start itself is intercepted, so
+    that a broken guard fails this test instead of suspending the computer that runs it."""
+
+    def test_ta18_a_daemon_on_another_root_never_starts_a_process(self):
+        with mock.patch("subprocess.Popen", side_effect=AssertionError("a process would have been started")) as popen:
+            args = self.args(blob_text(), "--control")
+            d = daemon.Daemon(daemon.parse_args(args), monitor.Journal(stream=io.StringIO()))
+            self.go(d, 400, 61)
+        self.assertEqual(popen.call_count, 0)
+        self.assertIs(d.actions.runner, actions.not_run)
+        d.stop()
+
+    def test_ta18_only_the_real_root_gets_the_real_runner(self):
+        self.assertIs(actions.runner_for("/"), actions._run)
+        for root in (self.fs.root, "/tmp", "/proc/"):
+            self.assertIs(actions.runner_for(root), actions.not_run)
+
+
+for _name in [n for n in vars(DaemonTest) if n.startswith("test_")]:
+    setattr(RealCommandTest, _name, None)                # inherited for its fake machine only
 
 
 class FeedingTest(unittest.TestCase):

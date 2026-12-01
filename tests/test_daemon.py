@@ -192,6 +192,7 @@ class DaemonTest(unittest.TestCase):
                "110DF2A4-5995-473C-92FD-3CAC40EE2E6C,1,2"]          # placeholder input -> the default 2
         with open(self.blob, "w") as f:
             f.write(blob_text(extra=hot))
+        self.fs.write("sys/power/resume", "259:2\n")                    # hibernation is set up on this machine
         for flag, expected in (("--control", ["systemctl hibernate --check-inhibitors=no"]), ("--dry-run", [])):
             calls = []
             d = self.start(flag)

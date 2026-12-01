@@ -26,10 +26,10 @@ class NotRunnable(Exception):
 class Session:
     """One daemon run. Every cycle's writes are judged (AC-R10); thermal actions are recorded instead of run."""
 
-    def __init__(self, device, blob, results: dict, bad: dict):
+    def __init__(self, device, blob, results: dict, bad: dict, resume: str = "259:2"):
         self.results, self.bad = results, bad
         probe = Run(blob, device.profile.variant)
-        self.machine = Machine(device, probe.graph.inputs)
+        self.machine = Machine(device, probe.graph.inputs, resume)
         self.tmp = tempfile.TemporaryDirectory()
         self.out = io.StringIO()
         self.fan = FanTransport()
@@ -276,7 +276,7 @@ def provided(d, refs) -> list:
 def check_daemon(device, blob) -> dict[str, Result]:
     results = {k: Result() for k in KEYS}
     bad = {k: {} for k in KEYS}
-    new = lambda: Session(device, blob, results, bad)  # noqa: E731
+    new = lambda **kw: Session(device, blob, results, bad, **kw)  # noqa: E731
     fail = lambda key, tag, text: worst(bad[key], tag, 1, text)  # noqa: E731
     try:
         s = new()
@@ -637,24 +637,36 @@ def check_actions(device, blob, new, res: Result, fail) -> None:
     s = new()
     heat(s, 120, 40)
     since = s.t
-    heat(s, 121, mild)
+    heat(s, 241, mild)
     got = started(s, since)
     order = [c for _t, c in got][:3]
     judge("no effect", order == ["systemctl hibernate", "systemctl suspend", "systemctl poweroff"]
-          and got[0][0] <= 30 and all(b[0] - a[0] <= 45 for a, b in zip(got, got[1:3])),
-          f"commands accepted without effect, {mild:g} °C: expected hibernate, suspend, power off 45 s apart at most, got {got[:4]}")
+          and got[0][0] <= 30 and all(60 <= b[0] - a[0] <= 105 for a, b in zip(got, got[1:3])),
+          f"commands accepted without effect, {mild:g} °C: expected hibernate, suspend, power off 60 - 105 s apart, got {got[:4]}")
     s.stop()
 
-    # asleep and awake again, still hot
+    # asleep and awake again, still hot - a hibernation that fails to write its image looks exactly like this
     s = new()
     heat(s, 120, 40)
     heat(s, 40, mild, until=lambda: bool(s.actions))
-    s.d.before_sleep()
-    s.d.slept()
-    s.d.after_resume(s.t)
+    for number, wanted in ((1, "systemctl suspend"), (2, "systemctl poweroff")):
+        s.d.before_sleep()
+        s.d.slept()
+        s.d.after_resume(s.t)
+        since = s.t
+        heat(s, 31, mild, until=lambda: bool(started(s, since)))
+        within(s, since, 30, f"woken {number} while still at {mild:g} °C", wanted)
+    s.stop()
+
+    # hibernation is not set up: it is not tried
+    s = new(resume="0:0")
+    heat(s, 120, 40)
     since = s.t
-    heat(s, 31, mild)
-    within(s, since, 30, f"woken while still at {mild:g} °C", "systemctl hibernate")
+    heat(s, 121, mild)
+    got = started(s, since)
+    judge("not set up", [c for _t, c in got][:2] == ["systemctl suspend", "systemctl poweroff"] and got[0][0] <= 30
+          and 60 <= got[1][0] - got[0][0] <= 105,
+          f"hibernation not set up, {mild:g} °C: expected suspend, power off 60 - 105 s later, got {got[:4]}")
     s.stop()
 
     # what cannot be done: no skin sensor left (reported)

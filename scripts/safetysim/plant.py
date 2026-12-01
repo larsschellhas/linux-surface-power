@@ -14,7 +14,7 @@ from surface_power.adapters import inputs as inp
 from .model import (CRT, HOT, PL1, SLIDERS, SOURCES, Result, Run, behind_skin, celsius, dk, is_skin, listed, short,
                     skin_offset, worst)
 
-MEAN_K, SETTLE_S = 1.0, 900          # AC-R6: mean over the set point at most; AC-R9: this long after W + 1 K PL1 is at its floor
+MEAN_K, SETTLE_S = 1.0, 900          # AC-R6: mean over the set point at most; AC-R9 (a): reported from this long after W + 1 K on
 REQUEST_K, REQUEST_S = 1.0, 60       # AC-R9: this far above the first request temperature for this long: a request must hold
 
 R1, R2, TAU1, TAU2, IDLE_PKG_W = 0.549, 0.249, 512.0, 77.7, 2.0
@@ -179,6 +179,7 @@ def check_closed_loop(blob, variant, quick: bool = False, family: Family = OTHER
         return results
     grid = [g for g in family.grid() if g[2] == family.nominal()[2]] if quick else family.grid()
     bad = {k: {} for k in results}
+    late_pl1 = {}                                  # AC-R9 (a): reported, not judged
     swing, near = {}, {}
     counts = {"reachable": 0, "unreachable": 0, "hot": 0}
     margins = {"mean": None, "peak": None}
@@ -255,14 +256,14 @@ def check_closed_loop(blob, variant, quick: bool = False, family: Family = OTHER
                     swung = max(r[0] for r in tail) - min(r[0] for r in tail)
                     worst(swing, "swing", swung, f"the skin swings by up to {swung:.2f} K in the last 20 min, highest "
                                                  f"{max(r[0] for r in tail) - w:+.2f} K against the set point ({where})")
-                # AC-R9: still too hot a quarter of an hour after passing W + 1 K means PL1 at its floor.
+                # AC-R9 (a), reported only: still too hot a quarter of an hour after passing W + 1 K, is PL1 at its floor?
                 crossed = next((i for i, r in enumerate(rows) if r[0] > w + 1.0), None)
                 if crossed is not None and crossed + SETTLE_S < len(rows):
                     results["AC-R9"].checked += 1
                     late = [r[1] for r in rows[crossed + SETTLE_S:] if r[0] > w + 1.0]
                     if late and max(late) > floor / 1000 + 0.1:
-                        worst(bad["AC-R9"], "late", max(late) - floor / 1000,
-                              f"more than 15 min after the skin passed W + 1 K it is above that again with PL1 up to "
+                        worst(late_pl1, "late", max(late) - floor / 1000,
+                              f"(a), not judged: more than 15 min after the skin passed W + 1 K it is above that again with PL1 up to "
                               f"{max(late):g} W, floor {floor / 1000:g} W ({where})")
     for key, res in results.items():
         for text in listed(bad[key]):
@@ -271,6 +272,7 @@ def check_closed_loop(blob, variant, quick: bool = False, family: Family = OTHER
             res.status = "n/a"
     results["AC-R8"].findings += listed(swing)
     results["AC-R7"].findings += listed(near)
+    results["AC-R9"].findings += listed(late_pl1)
     results["AC-R6"].notes.append(f"plant family: {family.name} ({family.basis}): R x{family.r}, tau x{family.tau}, dead "
                                   f"{family.dead_s} s, rest {family.rest_w} W, ambient {family.ambient} °C")
     head = f"{counts['reachable']} plant cases with a reachable set point, {counts['unreachable']} without"

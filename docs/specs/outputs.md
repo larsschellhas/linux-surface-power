@@ -1,6 +1,6 @@
 # Spec: output adapters
 
-Version 0.3, 29.11.2026 (0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
+Version 0.4, 01.12.2026 (0.4: section 7, the thermal actions after the device test, plan B23; 0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
 
 ## 1. Single write path (NFR-2)
 All limit writes go through one function, `OutputStage.apply(values)`, where `values` maps a channel to its rounded engine value (`engine.md` 6). For each channel it does:
@@ -195,17 +195,38 @@ With `outputs.dgpu_clock_cap_dry_run = true` (and `dgpu_clock_cap` off) the stan
   | `O_HOT` | `hibernate` | `suspend` | `poweroff` | `poweroff --force` |
   | `O_CRT` | `poweroff` | `poweroff --force` | | |
 
+  The two requests keep their meaning from Windows. `O_CRT` does not depend on the hot chain: it powers off directly. It asks only
+  when it gets hotter (SB3 15", simulation: about 2 K above `O_HOT`), so the hot chain needs its own end.
+- **No hibernate where it is not set up (since 01.12.2026, maintainer).** The hot chain starts with `suspend` unless the boot set up
+  the way back: a resume device in `/sys/power/resume` (the initramfs writes it where one is configured) or `resume=` on the kernel
+  command line, without `noresume`. logind's `CanHibernate` does not answer this: on the SB3 it said yes to the daemon, no resume
+  was set up, and the attempt failed [M]. The daemon reads this at its first start in a boot and keeps the answer in its run
+  directory, because `systemctl hibernate` writes the resume device itself: after the attempt on the SB3 `/sys/power/resume` named
+  the swap file's device where it had read 0:0 [M]. A wrong "no" (a setup that registers nothing at boot) only means suspend
+  instead of hibernate. The journal and the status file (`thermal_actions.hibernate`) say which it is.
+
 - **The exit code is not the result (since 30.11.2026).** `systemctl hibernate`, `suspend` and `poweroff` return once the job is queued
   (`systemctl(1)`, systemd 255). Until then the daemon ran one command, took exit code 0 as success and never tried again: a
   hibernation that failed after queuing left a hot machine running [C]. Now:
   - A command that was refused (exit code not 0, or no answer within 10 s) is followed by the next one in the next cycle.
-  - A command that was accepted is without effect when the daemon still runs, and the request still holds, **30 s** later
-    (`O_HOT`) or **60 s** later (`O_CRT`); then the next one follows. Time asleep does not count. The last command is repeated at
-    the same interval.
-  - **A sleep that really happened** (the clock that counts sleep, `CLOCK_BOOTTIME`, ran more than 1 s ahead of `CLOCK_MONOTONIC`)
-    starts the chain again: a machine that wakes while still hot hibernates again after 5 s. A resume signal without a sleep (a sleep
-    that was given up) does not.
-  - A request that is gone for 60 s starts the chain again; after a shorter gap the chain goes on where it was.
+  - A command that was accepted is without effect when the daemon still runs, and the request still holds, **90 s** later
+    (`O_HOT`) or **60 s** later (`O_CRT`); then the next one follows. Time asleep does not count. A refused last command is tried
+    again after **30 s** (`O_HOT`) or **60 s** (`O_CRT`).
+  - **Why 90 s (since 01.12.2026, before: 30 s):** a sleep may start late. logind lets programs delay it (`InhibitDelayMaxSec`,
+    30 s on the SB3); there GNOME used all of it in 5 of 8 suspends, the kernel entered the suspend 31 – 33 s after the request and
+    the daemon heard of it after 30.1 – 30.2 s [M, journal of the SB3, 01.12.2026]. After 30 s the power-off would have raced the
+    pending suspend [C]. 90 s leave that delay, the sleep hook (at most 5 s) and the freezing of tasks (at most 20 s) with room to
+    spare. The price: where a sleep really fails, the power-off comes 60 s later.
+  - **Open [H]:** whether logind refuses the daemon's commands while a sleep that someone else asked for is still pending. Refused
+    commands follow each other once a cycle, down to the forced power-off.
+  - **Each command is tried once while the heat lasts (since 01.12.2026, maintainer).** When the clock that counts sleep
+    (`CLOCK_BOOTTIME`) has run more than 1 s ahead of `CLOCK_MONOTONIC` and the request still holds (confirmed anew for 5 s), the
+    **next** command follows. Until then the daemon took that jump for a sleep that had worked and started again at hibernate. On
+    the SB3 a hibernation failed while writing its image (`-28`, no space in the 8 GB swap file) about 30 s after the request; the
+    jump was there all the same [M, stage 1 of the device test, 01.12.2026], so the daemon would have tried to hibernate for ever
+    and never suspended [C]. Nothing is taken from the jump about success now. The price: a machine that slept well and is woken
+    while the same heat lasts gets the next command, after a suspend the power-off.
+  - A request that has been gone for 60 s of time awake starts the chain again; after a shorter gap the chain goes on where it was.
 - **Critical wins:** while a critical request holds, nothing is done for a hot one.
 - **Order in the cycle:** the actions run before anything is written, so a failing or hanging output cannot keep them from starting.
 - **Time limit:** 10 s per command, one command per request and cycle; the unit's watchdog is 30 s.
@@ -213,9 +234,14 @@ With `outputs.dgpu_clock_cap_dry_run = true` (and `dgpu_clock_cap` off) the stan
 - **Armed only in control mode.** In dry-run the request is logged as a warning, once per request. The notifier shows a notification
   in both cases (`monitoring.md` 4).
 - These two outputs count as written for the control rule (`supervisor.md` 2.6).
-- **Tests:** `tests/test_thermal_actions.py` (TA-1 – TA-17; the commands are recorded, never run) and AC-R17 of the safety suite.
-  **Not tested on a device:** that these `systemctl` calls work from the unit's sandbox, and that hibernate or suspend then really
-  happen [H].
+- **Tests:** `tests/test_thermal_actions.py` (TA-1 – TA-22; the commands are recorded or blocked, never run) and AC-R17 of the safety suite.
+  **On a device (SB3, `scripts/thermal-action-test.py`, 01.12.2026):** from the unit's sandbox `systemctl hibernate` is accepted and
+  starts, and `systemctl suspend` puts the machine to sleep (kernel `suspend entry` and `exit`, the daemon paused with the firmware
+  values restored before; with hibernation not set up it was the first and only command) [M]. With the request still holding after
+  the wake, `systemctl poweroff` followed 35 s later as the next command and shut the machine down cleanly [M]. With a critical request and the regular power-off refused (by the test), `systemctl poweroff
+  --force` followed 1 s later and the machine was off, without the units' stop jobs [M]. Not tested on a device: the blob's own
+  requests (the test used the daemon's backstop and set the critical one itself), a machine on which hibernation is set up, and
+  other devices than the SB3 [H].
 
 ## 8. Throttle requests (`9BBB8910`) as frequency caps [C for the meaning, D for the Linux translation, H for the device mapping]
 - **Windows:** the Surface thermal-policy driver passes one passive-cooling request in percent (100 = no throttling) to each device that the ACPI method `OPTS` of the thermal zone `TPOL` (`MSHW0187`) lists, through `PoSetThermalPassiveCooling`. `9BBB8910/62` (`O_WTMF_PARK`) is the request for the processor aggregator device (`../research/10-outputs.md` 2).
