@@ -5,6 +5,7 @@ import copy
 import glob
 import importlib.util
 import os
+import pickle
 from dataclasses import dataclass, field
 
 from surface_power import supervisor
@@ -203,7 +204,13 @@ class Run:
         return out
 
     def fork(self) -> "Run":
-        return copy.deepcopy(self)
+        """A copy that runs on by itself. A pickle round trip does what copy.deepcopy does, in a fraction of the time (most of
+        AC-R5 was spent copying). An engine with computed expressions holds functions that pickle cannot take (the blobs of the
+        Laptop 7, among others); deepcopy shares such functions between the copies and is used there."""
+        try:
+            return pickle.loads(pickle.dumps(self, pickle.HIGHEST_PROTOCOL))
+        except (pickle.PicklingError, AttributeError, TypeError):
+            return copy.deepcopy(self)
 
     def skin_controllers(self) -> list:
         """Controllers with a skin sensor behind their process value, directly or through computed values."""

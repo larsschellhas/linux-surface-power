@@ -63,7 +63,8 @@ The tester kit (`tester-kit.md`) runs this report as one part of its snapshot.
   registers, the kernel registry changes the controller's answers give evidence for (D9–D11), proposed `kit-evidence.toml` entries, and the manual steps that remain.
 
 ## Safety suite (plan B7, gate R6)
-`python3 -I scripts/safety-sim.py [--profile NAME ...] [--only open,loop,daemon] [--quick] [--jobs N] [--out FILE]` (no root, run by
+`python3 -I scripts/safety-sim.py [--profile NAME ...] [--only open,loop,daemon] [--quick] [--jobs N] [--out FILE] [--fresh]
+[--cache DIR | --no-cache]` (no root, run by
 hand, not part of the unit tests, not in CI): every profile with every blob of its devices through the criteria AC-R1 – AC-R17 of
 `../requirements/acceptance-criteria.md`. Exit code 0 only if every selected profile passes. A report quotes values computed from
 device blobs: write it to a git-ignored place (`docs/research/raw/`).
@@ -74,8 +75,31 @@ device blobs: write it to a git-ignored place (`docs/research/raw/`).
   sysfs of the unit tests). A run of only some parts, or with `--quick`, is not a full result.
 - **Safety of the run:** a Python audit hook (`scripts/safetysim/sandbox.py`) stops the run at any attempt to start a process, load a
   library, send an ioctl, open a socket, or open anything below `/sys`, `/dev`, `/proc`, `/run`, `/etc`, `/var`, `/boot` or
-  `/usr/local`, and at any write outside the run's temporary directory. It tests itself before the first check. The thermal actions of
-  the daemon under test are recorded instead of run.
+  `/usr/local`, and at any write outside the run's temporary directory (on the RAM disk `/dev/shm`). It tests itself before the first
+  check. The thermal actions of the daemon under test are recorded instead of run; besides, a daemon on another root than the
+  machine's own starts no command at all (`outputs.md` 7).
+- **PyPy (since 01.12.2026):** `pypy3 -I scripts/safety-sim.py ...` computes the closed loop about 5 times as fast as CPython, a whole
+  blob about twice as fast; the daemon checks run as fast as before. The full run of all 33 blobs took 27 min under PyPy
+  against about 63 min under CPython [M, SB3, 01.12.2026; the machine was busy at the start of the first]. Where both interpreters
+  ran the same blob with the same code, the reports were identical (Laptop Go, Pro 8 both, Pro 10) [M]; the two full runs agree in
+  AC-R1 – R8 and R12 – R16 in status, number of checks and text for every blob (they differ where the criteria and the daemon
+  checks were changed in between) [M]. Needs PyPy for Python 3.11 or newer (Ubuntu
+  24.04's `pypy3` is 3.9). **The audit hook does not hold on PyPy** (8.0.1: it does not report `os.system`, `os.fork`, `os.kill`,
+  `os.remove`, `os.mkdir`, `ioctl` or loading a library, and its flags for opening a file differ, so that reads count as writes
+  [M]). There the suite starts itself inside a bubblewrap jail (`scripts/safetysim/jail.py`): the file system read-only except the
+  report and the result store, an empty `/run`, a `/dev` without the machine's devices, no network. It checks the jail before the
+  first check and does not run without it. PyPy is for the suite only: as the daemon's interpreter it used 2 - 3 times the CPU time
+  at one cycle a second and 114 MB instead of 28 MB [M, fake machine, 6 min].
+- **Copies of the engine:** AC-R3 and AC-R5 copy the engine state many times. The copy is a pickle round trip (2 to 3 times as fast
+  as `copy.deepcopy` for AC-R5, identical results); an engine with computed expressions holds functions that pickle cannot take
+  (the blobs of the Laptop 7, among others) and is copied by `copy.deepcopy`. The fake machine of the daemon checks lies on the RAM
+  disk, and the daemon's status is only serialized there, not written.
+- **Reusing results (since 01.12.2026):** per blob, the parts open loop, closed loop, daemon and the daemon replay of AC-R5 are
+  stored (`docs/research/raw/safety-sim-cache/`, git-ignored) and computed again only when something they depend on has changed:
+  the blob, the profile and platform, the interpreter and `--quick`, every source file of the repository that the part's modules
+  import (read from the imports, `scripts/safetysim/cache.py`), for the daemon parts every profile file, and the code that calls the
+  checks. A check that crashed is not stored. The report says per blob what was reused, and from which commit and time. Not part of
+  the key: the interpreter's standard library and the machine. **A result to be published comes from a run with `--fresh`.**
 - **Limits of the suite:** the fake machine provides every Linux source the daemon knows, so a missing kernel node (DV-10) is not
   seen here; the firmware values are those of the Pro 10 and Pro 9 testers, for other devices the Pro 9's [H]; the plant is the
   SB3's model with ranges per device family (Surface Pro from tester load tests; the others wide) [H]; fan and charging effects, dGPU and NVML are not modelled.

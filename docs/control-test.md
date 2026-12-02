@@ -6,7 +6,7 @@ A first supervised run of about 30 minutes, with the daemon writing PL1 and PL2 
 the Pro 10 for Business `…_2079` and the Pro 8 `…_1983`). The Pro 8 cannot run it yet: its kernel has no temperature sensor node, so the daemon
 stays in dry-run. A Pro 9 can join once its module steps have passed and we have added it to the table.
 
-**Please read first.** This is experimental software. Our safety simulation of the device profiles is not built yet. The daemon can set limits
+**Please read first.** This is experimental software. Our safety simulation checks every device profile with the blobs of its devices, and we ask for this test only on devices whose profile passes it ([results](research/17-safety-simulation-results.md)). It runs on a model, not on your device. If your device gets too hot, the daemon may hibernate it, suspend it or power it off, in the last step by force. It tries to hibernate only where resume is set up. Suspend, power-off and forced power-off have been tested on one device, a Surface Book 3 15", with a lowered test temperature. Hibernation has not been tested properly yet: it was not set up on that machine. The daemon can set limits
 **higher** than your firmware does. Save your work, stay at the machine and use the charger. A reboot brings back the firmware values.
 
 All commands run in the checkout.
