@@ -1,14 +1,15 @@
 # Safety simulation: results per device profile (B7, gate R6)
 
-Run on 01.12.2026 (evening, 27 min), criteria `../requirements/acceptance-criteria.md` 0.6, tool `scripts/safety-sim.py`
+Run on 01.12.2026 (evening, 27 min), repeated in full on 02.12.2026 with the fake NVML and the hold of `1FB53D4C/31`, criteria `../requirements/acceptance-criteria.md` 0.6, tool `scripts/safety-sim.py`
 (`../specs/tools.md`), code state: `main` at `98ba44f` plus the changes of the commit that adds this page; PyPy 3.11 inside a
 bubblewrap jail; every result computed afresh (`--fresh`). The full reports quote values computed from the Windows blobs and stay
 in `docs/research/raw/` (git-ignored); this page holds the verdicts only.
 
 ## What a verdict says
 **pass**: the blob, run with the profile's controller variant and options, violates none of AC-R1 – AC-R7, AC-R9 – AC-R15 and AC-R17
-(AC-R8, AC-R16 and part (a) of AC-R9 report only). **incomplete**: a check could not be run, here because the daemon refuses control
-on these blobs (inputs that need the dGPU's NVML), so AC-R5 (replay), AC-R10 – AC-R15 and AC-R17 were not checked.
+(AC-R8, AC-R16 and part (a) of AC-R9 report only). **FAIL**: at least one of them is violated; the criterion is named.
+**incomplete**: a check could not be run (no blob is incomplete since 02.12.2026: until then the Laptop Studio dGPU blobs were, because
+their NVML inputs did not exist on the fake machine, B24).
 
 | Profile | Blob | Verdict |
 |---|---|---|
@@ -34,9 +35,9 @@ on these blobs (inputs that need the dGPU's NVML), so AC-R5 (replay), AC-R10 –
 | `surface-laptop-go-2.toml` | `Smf_79.0.0.20.bin` | pass |
 | `surface-laptop-go-3.toml` | `Smf_110.0.0.22.bin` | pass |
 | `surface-laptop-go.toml` | `Smf_57.0.1.43.bin` | pass |
-| `surface-laptop-studio-2.toml` | `Smf_dGPU_88.0.2.68.bin` | incomplete |
+| `surface-laptop-studio-2.toml` | `Smf_dGPU_88.0.2.68.bin` | pass |
 | `surface-laptop-studio-2.toml` | `Smf_iGPU_88.0.1.41.bin` | pass |
-| `surface-laptop-studio.toml` | `Smf_dGPU_60.0.0.91.bin` | incomplete |
+| `surface-laptop-studio.toml` | `Smf_dGPU_60.0.0.91.bin` | pass |
 | `surface-laptop-studio.toml` | `Smf_iGPU_60.0.0.74.bin` | pass |
 | `surface-pro-10-5g.toml` | `Surface.SMF.132.0.0_132.0.0.88.bin` | pass |
 | `surface-pro-11-intel.toml` | `Surface.SMF.129.0.0_129.0.0.32.bin` | pass |
@@ -46,13 +47,17 @@ on these blobs (inputs that need the dGPU's NVML), so AC-R5 (replay), AC-R10 –
 | `surface-pro-8.toml` | `Smf_LTE_66.1.0.17.bin` | pass |
 | `surface-pro-8.toml` | `Smf_WIFI_66.0.0.38.bin` | pass |
 
-31 of 33 blobs pass; no blob failed a check. Devices without a profile in the repository are not covered: Pro 9 5G, Pro 11 Snapdragon,
-Pro 12" 1st Ed., Laptop 7 Snapdragon, Laptop 13".
+All 33 blobs pass (full fresh run 02.12.2026, 13:18, with the fake NVML of B24 and the hold of B25). The two Laptop Studio dGPU blobs
+were incomplete until the run of 01.12.2026 (the daemon refused control on the fake machine for want of NVML). With the fake NVML they
+failed AC-R5 on one finding of the daemon, not of the blob: it did not hold `1FB53D4C/31` (on battery) when the Mains supply became
+unreadable and wrote the blob's fallback at once, PL4 150 W against 134.169 W unthrottled (Studio 2, slider 1, AC) and 120 W against
+61.088 W (Studio 1, slider 2, battery) [M, simulation]. Since plan B25 the daemon holds that input for 60 s like every other lost one
+(`specs/inputs.md` 7.3), and both blobs pass AC-R5 (10560 checks each), AC-R10 – AC-R15 and AC-R17. No Laptop Studio has run the change
 
 ## What it does not say
 - The thermal model is the Surface Book 3 15"'s, measured, with ranges around it. For the Surface Pro family the ranges come from the
   testers' load tests; for every other device they are wide and unmeasured [H]. A pass is no measurement on the device.
-- Fan and charging effects, the dGPU and NVML are not modelled. A missing kernel sensor node (DV-10) is not seen, because the fake
+- Fan and charging effects and the dGPU's heat are not modelled; its NVML is a fake that reports a steady 20 W and 55 °C and can fail (the blob's reaction to a hot dGPU is not exercised) [H]. A missing kernel sensor node (DV-10) is not seen, because the fake
   machine provides every source the daemon knows.
 - The criteria were changed on 30.11. and 01.12.2026 after the results of 29.11. and 01.12. were known (`acceptance-criteria.md` 0.3 –
   0.6): that a profile passes them is no independent prediction.

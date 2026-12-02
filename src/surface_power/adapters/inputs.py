@@ -961,16 +961,52 @@ class StandbyPhase(Source):
 
 class DgpuOnBattery(Source):
     """`1FB53D4C/31` (Laptop Studio dGPU blobs): 1 on battery, 0 on AC, as the Windows GPU power controller reports
-    the AC/DC power source (spec inputs 8.7)."""
+    the AC/DC power source (spec inputs 8.7).
+
+    When the power source cannot be read it keeps its last good value for SENSOR_HOLD_MS, like the power-source part of the slider
+    state (spec inputs 7.1, 7.2, plan B25): a USB-C supply that re-enumerates must not make the blob fall back to its invalid-input
+    result at once. `held` names the channel meanwhile; nothing is held before a first good value or after a resume."""
 
     def __init__(self, root: str = "/"):
         self.root = root
         self.ref = ChannelRef(STATE, 31)
         self.channels = {self.ref}
+        self.held: set[ChannelRef] = set()
+        self.last: int | None = None
+        self.failing_since: int | None = None
+        self.hold_logged_ms: int | None = None
+        self.events: list[tuple[str, str]] = []
+
+    def reset_hold(self) -> None:
+        """No value from before this point is held any more (resume)."""
+        self.last = self.failing_since = None
+        self.held = set()
 
     def read(self, now_ms):
         ac = _ac_online(self.root)
-        return {self.ref: None if ac is None else int(not ac)}
+        self.held = set()
+        if ac is not None:
+            self.last, self.failing_since = int(not ac), None
+            return {self.ref: self.last}
+        if self.last is None:
+            return {self.ref: None}
+        if self.failing_since is None:
+            self.failing_since = now_ms
+        if now_ms - self.failing_since < SENSOR_HOLD_MS:
+            if self.hold_logged_ms is None or now_ms - self.hold_logged_ms >= SENSOR_HOLD_MS:
+                self.hold_logged_ms = now_ms
+                self.events.append(("warning", f"input {self.ref}: the power source cannot be read: holding its last value for up "
+                                               f"to {SENSOR_HOLD_MS // 1000} s (spec inputs 7.2)"))
+            self.held = {self.ref}
+            return {self.ref: self.last}
+        self.last = self.failing_since = None
+        self.events.append(("warning", f"input {self.ref}: the power source still cannot be read after {SENSOR_HOLD_MS // 1000} s: "
+                                       "invalid now"))
+        return {self.ref: None}
+
+    def drain_events(self) -> list[tuple[str, str]]:
+        out, self.events = self.events, []
+        return out
 
 
 class ProximitySensor(Source):

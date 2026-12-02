@@ -12,7 +12,7 @@ from surface_power.adapters.outputs import HARD, WINDOW_HARD_US, MsrTarget, Wind
 from surface_power.engine.graph import _reaches, feeding
 from surface_power.loader.model import ChannelRef
 
-from .machine import FanTransport, Machine, offset_kelvin
+from .machine import FanTransport, Machine, offset_kelvin, with_fake_nvml
 from .plant import request_start
 from .model import (HOT_C, PL1, SLIDER, TOL, Result, Run, celsius, dk, is_skin, is_temperature, listed, name, short, worst)
 
@@ -52,8 +52,9 @@ class Session:
             self.out.seek(0)
             self.out.truncate()
             try:
-                self.d = daemon.Daemon(daemon.parse_args(base + extra), monitor.Journal(stream=self.out),
-                                       fan_transport=self.fan, ec_transport=self.machine.ec)
+                self.d = with_fake_nvml(self.machine, lambda: daemon.Daemon(
+                    daemon.parse_args(base + extra), monitor.Journal(stream=self.out),
+                    fan_transport=self.fan, ec_transport=self.machine.ec))
             except daemon.Idle as e:
                 self.close()
                 raise NotRunnable(f"the daemon stays idle: {e}") from None

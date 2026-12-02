@@ -7,7 +7,7 @@ import struct
 
 from fakesys import FakeSys
 
-from surface_power.adapters import inputs as inp
+from surface_power.adapters import gpu, inputs as inp
 
 from .model import dk, nominal
 
@@ -56,6 +56,50 @@ class EcTransport:
         return None if cid in self.lost else {0x1A: bytes([20]), 0x69: bytes([0])}.get(cid)
 
 
+PCI = "0000:02:00.0"
+DGPU_INPUTS = (inp.ChannelRef(inp.STATE, 3), inp.ChannelRef(inp.TEMP, 101))     # the dGPU's power and temperature, from NVML
+
+
+class FakeNvml:
+    """The NVML wrapper of the daemon (`adapters/gpu.py` Nvml) on a GPU that draws a steady power. Nothing here loads a library or
+    touches a device. The temperature is a constant too: what the dGPU's heat does to the machine is not modelled [H]. `fail`:
+    every query answers with an NVML error (the driver is gone or hung), which makes both inputs invalid."""
+
+    def __init__(self, power_w: float = 20.0, temp_c: int = 55):
+        self.power_w, self.temp_c, self.fail = power_w, temp_c, False
+        self.cap = None
+
+    def __call__(self, pci):                       # the daemon's factory: one session per sampling phase
+        return self
+
+    def __enter__(self):
+        if self.fail:
+            raise gpu.NvmlError("nvmlInit_v2 returned 999", 999)
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        if self.fail:
+            raise gpu.NvmlError("nvmlDeviceGetPowerUsage returned 999", 999)
+        return gpu.Sample(self.power_w, 1200, 65.0, 300, 2100, 60)
+
+    def temperature_c(self):
+        if self.fail:
+            raise gpu.NvmlError("nvmlDeviceGetTemperature returned 999", 999)
+        return self.temp_c
+
+    def max_clock_mhz(self):
+        return 2100
+
+    def set_cap(self, max_mhz):
+        self.cap = max_mhz
+
+    def reset_cap(self):
+        self.cap = None
+
+
 class Machine:
     def __init__(self, device, blob_refs, resume: str = "259:2"):
         self.device, self.refs = device, set(blob_refs)
@@ -88,6 +132,12 @@ class Machine:
             d = f"sys/class/power_supply/{bat}"
             fs.write(f"{d}/current_now", 0)
             fs.write(f"{d}/voltage_now", 8000000)
+        self.nvml = None
+        if any(r in self.refs for r in DGPU_INPUTS):        # the Laptop Studio's dGPU blobs: an NVIDIA GPU, awake
+            self.nvml = FakeNvml()
+            fs.write(f"sys/bus/pci/devices/{PCI}/vendor", "0x10de")
+            fs.write(f"sys/bus/pci/devices/{PCI}/class", "0x030200")
+            fs.write(f"sys/bus/pci/devices/{PCI}/power/runtime_status", "active")
         os.makedirs(fs.path("sys/bus/surface_aggregator/devices"), exist_ok=True)
         fs.link("sys/bus/surface_aggregator/drivers/surface_platform_profile/01:03:01:00:01",
                 "sys/devices/platform/01:03:01:00:01")
@@ -159,9 +209,13 @@ class Machine:
             self.fs.write(f"sys/class/power_supply/{bat}/capacity", percent)
 
     def lose(self, ref) -> bool:
-        """Make the Linux source of one input unreadable. False: the daemon's adapter has no way to lose it (a constant, a value
-        from NVML, or an adapter that answers with a default instead)."""
+        """Make the Linux source of one input unreadable. False: the daemon's adapter has no way to lose it (a constant, an adapter that answers with a default instead)."""
         g, c, fs = ref.guid, ref.channel, self.fs
+        if ref in DGPU_INPUTS:
+            if self.nvml is None:
+                return False
+            self.nvml.fail = True
+            return True
 
         def garble(rel):
             if os.path.isfile(fs.path(rel)):
@@ -232,4 +286,20 @@ def offset_kelvin(payload: bytes) -> float:
     return struct.unpack("<f", payload[1:5])[0]
 
 
-__all__ = ["Machine", "FanTransport", "EcTransport", "offset_kelvin", "nominal", "dk"]
+def with_fake_nvml(machine, build):
+    """Run `build()`, which makes the daemon, with the machine's fake NVML behind the idle gate from the start: the gate's default
+    factory is the real NVML, which must never run here. Afterwards the gate keeps the fake for good."""
+    init = gpu.GpuGate.__init__
+    saved = init.__defaults__
+    if machine.nvml is not None:
+        init.__defaults__ = (machine.nvml,)
+    try:
+        d = build()
+    finally:
+        init.__defaults__ = saved
+    if machine.nvml is not None:
+        d.gpu_gate.factory = machine.nvml
+    return d
+
+
+__all__ = ["Machine", "with_fake_nvml", "FakeNvml", "FanTransport", "EcTransport", "offset_kelvin", "nominal", "dk"]

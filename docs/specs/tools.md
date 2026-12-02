@@ -102,4 +102,4 @@ device blobs: write it to a git-ignored place (`docs/research/raw/`).
   the key: the interpreter's standard library and the machine. **A result to be published comes from a run with `--fresh`.**
 - **Limits of the suite:** the fake machine provides every Linux source the daemon knows, so a missing kernel node (DV-10) is not
   seen here; the firmware values are those of the Pro 10 and Pro 9 testers, for other devices the Pro 9's [H]; the plant is the
-  SB3's model with ranges per device family (Surface Pro from tester load tests; the others wide) [H]; fan and charging effects, dGPU and NVML are not modelled.
+  SB3's model with ranges per device family (Surface Pro from tester load tests; the others wide) [H]; fan and charging effects and the dGPU's heat are not modelled; NVML is a fake (steady power and temperature, can fail) behind the daemon's idle gate, only for blobs that read the dGPU's power or temperature.

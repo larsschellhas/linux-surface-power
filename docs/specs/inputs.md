@@ -1,6 +1,6 @@
 # Spec: input adapters
 
-Version 0.8, 29.11.2026 (0.8: section 7.2, the platform profile and the power source keep their last value too; 0.7: a temperature sensor that cannot be read keeps its last value, section 7.1; two statements marked as not implemented; 0.6: a detached base battery is not asked, B14; posture 2 measured; 0.3: base sensors absent and looked up again, B13; 0.4: section 5 checked in the SB3 display client, G1; 0.5: measured under Windows, no nits estimate). Implements FR-I1 – FR-I8, NFR-11. Tests: AC-I1 – AC-I3. Markers as in `blob-format.md`.
+Version 0.9, 02.12.2026 (0.9: section 7.3, `1FB53D4C/31` keeps its last value too, B25; 0.8: section 7.2, the platform profile and the power source keep their last value too; 0.7: a temperature sensor that cannot be read keeps its last value, section 7.1; two statements marked as not implemented; 0.6: a detached base battery is not asked, B14; posture 2 measured; 0.3: base sensors absent and looked up again, B13; 0.4: section 5 checked in the SB3 display client, G1; 0.5: measured under Windows, no nits estimate). Implements FR-I1 – FR-I8, NFR-11. Tests: AC-I1 – AC-I3. Markers as in `blob-format.md`.
 
 ## 1. Interface
 - **Adapter role:** each adapter owns one or more device input channels (`GUID/channel`). On `read(now_ms)` it returns `{channel: value | None}` in blob units. `None` means invalid.
@@ -192,11 +192,23 @@ an earlier value, listed as `2DD6960F/1` in `inputs_held`):
 - **Separately:** while the profile is held, unplugging the supply is still followed, and the other way round. The slider state is
   built from the values in use.
 - `status.json` `slider` shows the values in use, held ones included.
-- Not held: `1FB53D4C/31` (on battery, Laptop Studio dGPU blobs), which reads the power source on its own.
+- `1FB53D4C/31` (on battery, Laptop Studio dGPU blobs) reads the power source on its own and is held on its own since 02.12.2026: section 7.3.
 - **Windows:** how the SMF core behaves when no new power mode arrives was not examined [H].
 - **Tests:** `tests/test_slider_hold.py` SL-1 … SL-6, fake sysfs only. SL-1 profile held; SL-2 power source followed meanwhile;
   SL-3 the other way round; SL-4 unknown profile name; SL-5 nothing to hold, resume; SL-6 the daemon raises nothing, then
   emergency.
+
+
+### 7.3 The "on battery" input keeps its last value too [D, maintainer 02.12.2026, plan B25]
+`1FB53D4C/31` (Laptop Studio dGPU blobs) reads the same power source as the slider state, but through its own adapter, and was not
+held: the safety suite (B24, 02.12.2026) found that a Mains supply that becomes unreadable (a USB-C supply that re-enumerates
+[C, `_ac_online`]) made the blob fall back to its invalid-input result at once, PL4 150 W against 134.169 W unthrottled on the
+Studio 2 dGPU blob and 120 W against 61.088 W on the Studio 1 dGPU blob [M, simulation]. It now follows 7.1: 60 s from the first
+failed read, forgotten at a resume, counted as lost by the supervisor, nothing to hold without an earlier value, listed as
+`1FB53D4C/31` in `inputs_held`.
+- **Tests:** `tests/test_dgpu_on_battery_hold.py` DB-1 … DB-4, fake sysfs only. DB-1 held 60 s, then invalid; DB-2 the value comes
+  back with the source; DB-3 nothing to hold before a first value or after a resume; DB-4 the log says it once. The safety suite's
+  replay of AC-R5 on the two Studio dGPU blobs is the check on the whole daemon.
 
 ## 8. Inputs of the newer blobs (phase 6)
 What Windows sends is in `../research/09-newer-blobs.md` 4. Each adapter declares its channels only where Linux has the source; a
@@ -243,7 +255,7 @@ missing source keeps the device in dry-run (`supervisor.md` 2.5). None of these 
 
 ### 8.7 On battery (`1FB53D4C/31`)
 - Windows: the Surface GPU power controller (Laptop Studio) sends 1 on DC and 0 on AC, from `GUID_ACDC_POWER_SOURCE`.
-- Linux: 1 if the `Mains` supply is offline, 0 if online, invalid if there is none.
+- Linux: 1 if the `Mains` supply is offline, 0 if online. If none can be read, the last value is held for 60 s, then invalid (7.3).
 
 ### 8.8 Proximity sensor (`87008365/113`)
 - Windows: the SMF sensor client reads a proximity custom sensor and sends 0 (no valid reading), 1 (valid, nothing near) or 2
