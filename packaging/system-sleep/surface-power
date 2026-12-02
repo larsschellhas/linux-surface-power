@@ -5,11 +5,14 @@
 # restore), at most WAIT_TENTHS / 10 seconds later: a hanging daemon never blocks a sleep (plan B16).
 STATUS="${SURFACE_POWER_RUN_DIR:-/run/surface-power}/status.json"
 WAIT_TENTHS=50
+# Only the daemon is signalled. Without --kill-who, systemctl also signals the unit's other processes, such as
+# surface-power-reset in ExecStopPost, which the signal kills [M, SB3, 29.11.2026]. systemd 255 takes --kill-who as the short
+# form of --kill-whom [M]; older versions use this name [H].
 for u in surface-powerd.service surface-powerd-dryrun.service; do
+    systemctl is-active --quiet "$u" 2>/dev/null || continue
     case "$1" in
         pre)
-            systemctl is-active --quiet "$u" 2>/dev/null || continue
-            systemctl kill --signal=SIGUSR2 "$u" 2>/dev/null
+            systemctl kill --kill-who=main --signal=SIGUSR2 "$u" 2>/dev/null
             n=0
             until grep -Eq '"state": ?"paused"' "$STATUS" 2>/dev/null; do
                 if [ "$n" -ge "$WAIT_TENTHS" ]; then
@@ -22,7 +25,7 @@ for u in surface-powerd.service surface-powerd-dryrun.service; do
                 n=$((n + 1))
                 sleep 0.1
             done ;;
-        post) systemctl kill --signal=SIGUSR1 "$u" 2>/dev/null ;;
+        post) systemctl kill --kill-who=main --signal=SIGUSR1 "$u" 2>/dev/null ;;
     esac
 done
 exit 0

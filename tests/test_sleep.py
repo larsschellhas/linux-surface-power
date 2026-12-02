@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from fakesys import FakeSys
 from test_daemon import DaemonTest
@@ -68,6 +69,65 @@ class PauseConfirmationTest(DaemonTest):
         d.after_resume(2000)                                        # both resume signals, too
         d.cycle(2000)
         self.assertEqual(d.state, "control")
+        d.stop()
+
+
+    def test_the_watchdog_is_off_during_the_pause_and_armed_first_after_the_resume(self):
+        d = self.start("--control")
+        d.cycle(0)
+        sent = []
+
+        def notify(message):                                        # with what was in force when it was sent
+            sent.append((message, d.state, self.status()["state"],
+                         self.fs.read("sys/class/powercap/intel-rapl:1/constraint_0_power_limit_uw")))
+
+        with mock.patch.dict(os.environ, {"WATCHDOG_USEC": "30000000"}), mock.patch.object(daemon, "_sd_notify", notify):
+            d.before_sleep()
+            # off only after the restore, and before the status lets the hook go on
+            self.assertEqual(sent, [("WATCHDOG=1\nWATCHDOG_USEC=0", "paused", "control", "25000000")])
+            sent.clear()
+            d.cycle(500)                                            # the ping of a paused daemon does not arm it
+            self.assertEqual([m for m, *_ in sent], ["WATCHDOG=1"])
+            sent.clear()
+            d.after_resume(1000)
+            self.assertEqual(sent[0][:2], ("WATCHDOG=1\nWATCHDOG_USEC=30000000", "paused"))    # before anything else
+            self.assertEqual(len(sent), 1)
+        d.stop()
+
+    def test_the_watchdog_stays_on_when_the_restore_failed(self):
+        buf = io.StringIO()
+        d = self.start("--control", stream=buf)
+        d.cycle(0)
+        sent = []
+        with mock.patch.dict(os.environ, {"WATCHDOG_USEC": "30000000"}), mock.patch.object(daemon, "_sd_notify", sent.append), \
+                mock.patch.object(d.snapshot, "restore", return_value=["cannot write PL1"]):
+            d.before_sleep()
+            d.before_sleep()                                        # the second signal must not switch it off either
+            self.assertEqual(sent, [])
+            self.assertEqual(self.status()["state"], "paused")      # the hook is still let go
+            self.assertIn("the restore before sleep failed: the watchdog stays on", buf.getvalue())
+            d.after_resume(1000)
+            self.assertEqual(sent, ["WATCHDOG=1\nWATCHDOG_USEC=30000000"])
+        d.stop()
+
+    def test_the_watchdog_is_off_when_there_was_nothing_to_restore(self):
+        d = self.start("--dry-run")
+        d.cycle(0)
+        sent = []
+        with mock.patch.dict(os.environ, {"WATCHDOG_USEC": "30000000"}), mock.patch.object(daemon, "_sd_notify", sent.append):
+            d.before_sleep()
+        self.assertEqual(sent, ["WATCHDOG=1\nWATCHDOG_USEC=0"])
+        d.stop()
+
+    def test_no_watchdog_message_without_a_watchdog(self):
+        d = self.start("--control")
+        d.cycle(0)
+        sent = []
+        with mock.patch.dict(os.environ), mock.patch.object(daemon, "_sd_notify", sent.append):
+            os.environ.pop("WATCHDOG_USEC", None)
+            d.before_sleep()
+            d.after_resume(1000)
+        self.assertEqual(sent, [])
         d.stop()
 
 
@@ -156,7 +216,7 @@ class HookTest(unittest.TestCase):
     def test_waits_until_the_daemon_confirms(self):
         p, took, calls = self.hook("pre")
         self.assertEqual(p.returncode, 0)
-        self.assertIn("kill --signal=SIGUSR2 surface-powerd.service", calls)
+        self.assertIn("kill --kill-who=main --signal=SIGUSR2 surface-powerd.service", calls)
         self.assertGreaterEqual(took, 0.4)
         self.assertLess(took, 3.0)
         self.assertNotIn("did not confirm", p.stdout)
@@ -182,7 +242,13 @@ class HookTest(unittest.TestCase):
     def test_after_the_resume(self):
         p, _, calls = self.hook("post")
         self.assertEqual(p.returncode, 0)
-        self.assertIn("kill --signal=SIGUSR1 surface-powerd.service", calls)
+        self.assertIn("kill --kill-who=main --signal=SIGUSR1 surface-powerd.service", calls)
+
+    def test_no_signal_to_a_unit_that_is_not_active(self):
+        """A unit that is stopping has only ExecStopPost left; one that is starting has no signal handlers yet."""
+        p, _, calls = self.hook("post", active="none")
+        self.assertEqual(p.returncode, 0)
+        self.assertNotIn("kill", calls)
 
 
 class PreSleepUnitTest(unittest.TestCase):

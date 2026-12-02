@@ -92,6 +92,16 @@ def _sd_notify(message: str) -> None:
         pass
 
 
+def _watchdog(armed: bool) -> None:
+    """Switch the systemd watchdog off for a system sleep and on again after it (spec supervisor 8). systemd measures the
+    deadline on CLOCK_MONOTONIC, which can run on during s2idle while the daemon is frozen (283 s once, and the watchdog
+    killed the daemon right after the resume [M, SB3, 29.11.2026]; that the deadline passed during the sleep is [H]).
+    WATCHDOG=1 in the same message starts the new deadline from now."""
+    interval = os.environ.get("WATCHDOG_USEC")                  # set by systemd for a unit with WatchdogSec=
+    if interval:
+        _sd_notify(f"WATCHDOG=1\nWATCHDOG_USEC={interval if armed else 0}")
+
+
 _sleep, _clock = time.sleep, time.monotonic      # replaced in tests
 
 
@@ -355,6 +365,7 @@ class Daemon:
         self.results = {}
         self.values = {}
         self.before_pause = None
+        self.restore_failed = False           # the last restore for a pause or a yield reported errors
         self.writers_next_ms = 0
         self.rapl_next_ms = 0
         self.rapl = None                      # last read of the PL1/PL2 copies (status), spec outputs 3.3
@@ -559,6 +570,7 @@ class Daemon:
         elif (state in ("yielded", "paused") and self.snapshot
               and (self.state == "control" or (self.state == "emergency" and self.emergency_writes))):
             errors = self.snapshot.restore()
+            self.restore_failed = bool(errors)
             self.outputs.forget()
             self.throttle.forget()
             self.fan.forget()
@@ -847,7 +859,15 @@ class Daemon:
         # hold up the restore of every other output (spec dgpu-standin-service 6) [M, SB3].
         if self.state != "paused":                   # a second signal must not make "paused" the state to return to
             self.before_pause = self.state
+            self.restore_failed = False              # set again below if this pause has something to restore and fails
         self._enter("paused", "system goes to sleep")
+        # Only when the restore worked: then the firmware values are in force and a hang in the pause does no harm. After a
+        # failed restore the watchdog stays on, so that a kill lets surface-power-reset try again. Sent after the restore, so
+        # that a hanging restore is still caught, and before the status, which lets the sleep go on (spec supervisor 8).
+        if self.restore_failed:
+            self.log("warning", "the restore before sleep failed: the watchdog stays on")
+        else:
+            _watchdog(False)
         # The sleep hook waits for this: the status says "paused" only after the restore (spec supervisor 7).
         self._write_status()
         if signalled is not None:
@@ -855,6 +875,7 @@ class Daemon:
                                "after the sleep signal")
 
     def after_resume(self, now_ms: int) -> None:
+        _watchdog(True)                              # first: the first cycle after the sleep is watched again
         if self.state != "paused":
             self.before_pause = self.state
         self.log("notice", "resume: engine reset")

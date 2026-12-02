@@ -231,7 +231,10 @@ The reference implementation uses only the Python standard library, so it does n
     handler [C] while the hook waited 1 s and returned: signal to `paused` took 0.1 – 0.9 s in twelve cycles, and in two cycles of 26.11.2026
     the line came only after the resume, so nothing was restored before sleep [M; one explained by the GPU release, the other not [H]].
   - After the restore the daemon writes its status with `state: paused` and logs the time since the signal.
-  - The hook signals only an active unit and returns when the status says `paused`, after 5 s at the latest; then it says in the journal that
+  - The hook signals only an active unit, before and after the sleep, and only its main process (`--kill-who=main`). Before
+    29.11.2026 the resume signal also reached `surface-power-reset`, running as `ExecStopPost` after a watchdog kill, and ended
+    it (`status=10/USR1`) [M, SB3]. A unit that is starting is not signalled either: its signal handlers are not installed yet [C].
+  - The hook returns when the status says `paused`, after 5 s at the latest; then it says in the journal that
     the values may not be restored. A hanging daemon never blocks a sleep.
   - Tests `tests/test_sleep.py` (signal wake-up, confirmation, the real loop in its own process: below 0.4 s; with the old wait up to 0.74 s),
     the hook with a fake `systemctl`. Not yet tested on the device.
@@ -244,6 +247,15 @@ The reference implementation uses only the Python standard library, so it does n
 ## 8. Watchdog (FR-S3)
 - **systemd watchdog:** `Type=notify`, `WatchdogSec=30`. The loop sends `WATCHDOG=1` once per cycle, only after a complete cycle, and also while paused for sleep. 30 s lies above the kernel's 20 s limit for freezing tasks: a suspend that hangs in the freezer (seen on the SB3 with a FUSE mount, 16.11.2026) stops the loop for up to 20 s [M].
   The loop can also stall under system-wide memory pressure: on 18.11.2026 a OneDrive client grew to 14 GB, swap filled and the loop missed the watchdog (SIGABRT, 25 min on thermald) [M for the sequence, H for the stall's mechanism]. The unit therefore sets `MemorySwapMax=0`, `MemoryLow=64M` and `OOMScoreAdjust=-500`, and the daemon enables Python's `faulthandler`, so that a hang ended by the watchdog leaves the stacks in the journal.
+- **Off during a system sleep [D]:** systemd measures the deadline on `CLOCK_MONOTONIC` [C, systemd v255 `service.c`,
+  `service_start_watchdog`]. That clock can run on during s2idle while the daemon is frozen: on the SB3 by 283 s in a sleep of 14 h
+  (1.3 – 4.4 s in the eight other cycles of 28.11. – 01.12.2026) [M]. After that sleep the watchdog killed the daemon 30 ms after
+  it had logged the resume [M]; that the deadline had passed at the thaw, before the first cycle could send its ping, is [H]. Why
+  the clock ran so far is not examined. So `before_sleep` sends `WATCHDOG_USEC=0` after the restore, and `after_resume` first
+  sends the unit's interval again, each with `WATCHDOG=1` in the same message. 0 switches the watchdog off, and arming it this way
+  starts a full interval [M, temporary user units, systemd 255]. Only after a restore without errors: then a daemon
+  that hangs while paused is no longer ended, and the firmware values are in force. After a failed restore the watchdog stays on (a
+  warning is logged), so that a kill lets `surface-power-reset` try again. Not covered: a sleep without the hook (7, Fallback). Not yet seen on the device after such a sleep.
 - **Restart limits:** `Restart=on-failure` with `StartLimitBurst=3`, `StartLimitIntervalSec=600`. After that the unit stays failed and the device stays on firmware values. `OnFailure=thermald.service` is offered as an option in the unit, not set by default [D].
 
 ## 9. Main loop
