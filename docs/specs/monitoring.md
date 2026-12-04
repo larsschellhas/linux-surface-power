@@ -1,13 +1,13 @@
 # Spec: monitoring
 
-Version 0.3, 29.11.2026 (0.3: `inputs_held` and the emergency targets in the status file; 0.2: dGPU columns in the time series, a new file for another column set). Implements FR-M1 – FR-M5. Tests: AC-L5. Markers as in `blob-format.md`.
+Version 0.4, 04.12.2026 (0.4: the start line names SKU and profile file; 0.3: `inputs_held` and the emergency targets in the status file; 0.2: dGPU columns in the time series, a new file for another column set). Implements FR-M1 – FR-M5. Tests: AC-L5. Markers as in `blob-format.md`.
 
 ## 1. Journal (FR-M1)
 Messages go to stderr; systemd stores them in the journal. Each line starts with a syslog priority prefix (`<3>` error, `<4>` warning, `<5>` notice, `<6>` info, `<7>` debug).
 
 | Event | Priority | Example |
 |---|---|---|
-| start, device, blob form, core variant, mode | notice | `device "Surface Book 3" (tested), blob form B, 101 lines, variant classic, mode control` |
+| start, device, SKU, profile file, blob form, core variant, mode | notice | `device 'Surface Book 3', SKU 'Surface_Book_3_1899', profile surface-book-3-15.toml (untested), blob form B, 90 lines, variant classic, mode control` (without a matching profile: `no profile`) |
 | supervisor state change | notice / warning (emergency, yielded) | `state control → emergency: skin 60.2 °C` |
 | controller state change | info | `controller 1: OFF → READY (x 47.0 °C, U 21 W)` |
 | slider change | info | `slider 5 → 6 (performance, battery)` |

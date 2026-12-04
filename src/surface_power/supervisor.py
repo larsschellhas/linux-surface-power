@@ -5,6 +5,7 @@ The state machine that ties them together lives in daemon.py.
 import glob
 import json
 import os
+import subprocess
 import tomllib
 from dataclasses import dataclass, field
 
@@ -433,3 +434,27 @@ class ForeignWatch:
     def record(self, now_ms: int) -> bool:
         self.times = [t for t in self.times if now_ms - t <= self.WINDOW_MS] + [now_ms]
         return len(self.times) >= self.LIMIT
+
+
+# A known writer (plan L8): `surface-rapl.service` of the package surface-control runs `/usr/libexec/surface-rapl.sh` at boot and
+# after every suspend, and the script writes 0 to `intel-rapl:0/constraint_2_power_limit_uw` (PL4) [C, unit and script on the SB3,
+# 04.12.2026]. PL4 going to 0 within KNOWN_WRITER_MS after that unit started is taken as its write: logged and written again, but not
+# counted towards a yield (maintainer, 04.12.2026), so that quick sleep cycles no longer make the daemon give up.
+KNOWN_PL4_UNIT = "surface-rapl.service"
+KNOWN_WRITER_MS = 30000
+
+
+def unit_start_ms(unit: str) -> int | None:
+    """When the unit last started, on CLOCK_MONOTONIC in ms (systemd's InactiveExitTimestampMonotonic); None if it never ran or
+    systemd cannot be asked."""
+    try:
+        out = subprocess.run(["systemctl", "show", "-P", "InactiveExitTimestampMonotonic", unit], capture_output=True, text=True,
+                             timeout=5, check=False).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return int(out) // 1000 if out.isdigit() and int(out) > 0 else None
+
+
+def no_unit_start(unit: str) -> int | None:
+    """For any root but the real one (tests, simulation): systemd of the machine the code runs on says nothing about that root."""
+    return None

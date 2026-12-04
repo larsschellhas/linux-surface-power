@@ -1,6 +1,6 @@
 # Requirements
 
-Version 0.4, 30.11.2026 (0.4: FR-S4, hibernate and shutdown must really be carried out; 0.3: an emergency only lowers limits). Status: agreed scope and decisions (section 6).
+Version 0.5, 04.12.2026 (0.5: NFR-4, memory measured as resident memory, maintainer; 0.4: FR-S4, hibernate and shutdown must really be carried out; 0.3: an emergency only lowers limits). Status: agreed scope and decisions (section 6).
 
 Keywords: **MUST** = required for the release that targets the scope level; **SHOULD** = expected unless there is a documented reason;
 **MAY** = optional. Each requirement has an ID; acceptance criteria refer to it (`acceptance-criteria.md`).
@@ -125,7 +125,7 @@ The design MUST NOT block L3 and L4. In particular the loader and engine MUST al
 | NFR-1 Fidelity | Behaviour is validated against Windows measurements per device before control is enabled by default on that device. |
 | NFR-2 Safety | No code path can leave limits above both the blob's maximum and the firmware value. All writes go through one clamped output layer. |
 | NFR-3 Privileges | The control service runs as root only where needed. It MUST drop capabilities to what it uses (e.g. `CAP_DAC_OVERRIDE`, `CAP_SYS_RAWIO` only if MSR is used) and use systemd sandboxing. Tools for reading, replay and reports MUST work without root where the data allows. |
-| NFR-4 Resources | Typical CPU use < 0.5 % on one core, memory < 50 MB. No busy waiting. Polling is at most 1 Hz for sensors. |
+| NFR-4 Resources | Typical CPU use < 0.5 % on one core, memory < 50 MB, measured as the process's resident memory (VmRSS/VmHWM) and the unit's anonymous memory (cgroup `anon`); systemd's "memory peak" also counts page cache and is only reported (maintainer, 04.12.2026). No busy waiting. Polling is at most 1 Hz for sensors. |
 | NFR-5 Robustness | Missing sensors, missing EC answers, suspend/resume, profile changes and power-source changes MUST be handled without restart. |
 | NFR-6 Portability | Works on current linux-surface kernels and distros (Debian/Ubuntu, Fedora, Arch) with systemd. Kernel lockdown MUST be supported, with reduced function where MSR is needed. |
 | NFR-7 Testability | Engine and parser are testable without hardware. Every block type has unit tests. Replays of the reference measurements run in CI. |

@@ -1,6 +1,6 @@
 # Spec: supervisor
 
-Version 0.5, 29.11.2026 (0.5: section 4.2, an emergency only lowers limits; `yielded` stays `yielded`; a temperature emergency recovers on readings only; 0.4: section 4, held sensor values, `inputs.md` 7.1; 0.3: section 7, the restore before sleep is waited for, B16; 0.2: absent inputs, 2.5 and 4.1, work package B13). Implements FR-D1 – FR-D3, FR-S1 – FR-S7, FR-M4, NFR-5. Tests: AC-S1 – AC-S8. Markers as in `blob-format.md`.
+Version 0.6, 04.12.2026 (0.6: section 5, the PL4 write of `surface-rapl.service` is logged but not counted (plan L8); the start line names SKU and profile file, `monitoring.md`; 0.5: section 4.2, an emergency only lowers limits; `yielded` stays `yielded`; a temperature emergency recovers on readings only; 0.4: section 4, held sensor values, `inputs.md` 7.1; 0.3: section 7, the restore before sleep is waited for, B16; 0.2: absent inputs, 2.5 and 4.1, work package B13). Implements FR-D1 – FR-D3, FR-S1 – FR-S7, FR-M4, NFR-5. Tests: AC-S1 – AC-S8. Markers as in `blob-format.md`.
 It takes over the proven parts of the prototype service (`../research/06-prototype-and-related-work.md`).
 
 ## 1. States
@@ -174,6 +174,12 @@ blob wins over it.
 - **Detection:** before each write cycle, the output stage compares each owned target with the last value it wrote or read back. A difference beyond the hardware rounding (PL1/PL2/psys: 0.2 W) is a foreign change. A changed PL1 time window is one too.
 - **First two changes within 60 s:** logged, then the own value is written again.
 - **Third change within 60 s:** the supervisor yields. It restores firmware values once, writes nothing more, logs it and shows it in the status file.
+- **Known writer (plan L8, maintainer 04.12.2026):** `surface-rapl.service` (package surface-control) writes PL4 = 0 at boot and after
+  every suspend (`/usr/libexec/surface-rapl.sh` writes 0 to `intel-rapl:0/constraint_2_power_limit_uw` [C, SB3]). A change of PL4 to 0
+  found within 30 s after that unit last started (systemd's `InactiveExitTimestampMonotonic`, CLOCK_MONOTONIC like the daemon's clock) is
+  taken as its write: logged as a warning naming the unit, PL4 written again, **not counted** towards the three. Any other value, or 0 later
+  than 30 s after the start, counts as before. Reason: quick sleep cycles made the daemon yield for 88 min on 30.11.2026 [M, long-term
+  observation]. The unit goes once the daemon replaces it (plan L8). Only on the real root is systemd asked; elsewhere the unit never ran.
 - Foreign changes are counted in `control` only. In an emergency a higher value of another writer is taken back and a lower one left (4.2).
 - On the MMIO path the MMIO zone's `enabled` (where the daemon set it) and the MSR copy left at its snapshot value count as owned targets too (`kernel-mmio-daemon.md` 10).
 
@@ -225,7 +231,7 @@ The reference implementation uses only the Python standard library, so it does n
   explanation above but does not show where the daemon was stuck before. Two further cycles right after a GPU load (cap set until the load ended, GPU awake, 18:01) passed the same way: restore 4 ms and 1 ms after
   the signal, before `nvidia-suspend`. The second resume signal
   (the unit's stop) comes after `surface-rapl.service`; in two of the three cycles the daemon logged the unit's PL4 write as a foreign change
-  and wrote PL4 again (plan L8: such lines count towards the three within 60 s that make the daemon yield).
+  and wrote PL4 again (plan L8: until 04.12.2026 such lines counted towards the three within 60 s that make the daemon yield; since then they are logged and not counted, section 5).
 - **The restore before sleep is waited for (B16, 26.11.2026):**
   - The daemon's wait between two cycles ends at once on a signal (`signal.set_wakeup_fd`). Before, `time.sleep` went on after the signal
     handler [C] while the hook waited 1 s and returned: signal to `paused` took 0.1 – 0.9 s in twelve cycles, and in two cycles of 26.11.2026

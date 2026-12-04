@@ -1,6 +1,6 @@
 # Acceptance criteria
 
-Version 0.6, 01.12.2026 (0.6: AC-R17, each command once while the heat lasts, no hibernate where it is not set up; 0.5: AC-R17, 60 – 105 s between accepted commands; 0.4: AC-R9 (a) reports only; 0.3: the safety suite judges safe operation; AC-R17, the emergency commands; 0.2: the suite, AC-R1 – AC-R15). Each criterion names the requirements it verifies. "Reference runs" are the Windows measurements on the
+Version 0.7, 04.12.2026 (0.7: AC-L4, memory as resident memory and cgroup `anon`, not systemd's peak with page cache (maintainer); 0.6: AC-R17, each command once while the heat lasts, no hibernate where it is not set up; 0.5: AC-R17, 60 – 105 s between accepted commands; 0.4: AC-R9 (a) reports only; 0.3: the safety suite judges safe operation; AC-R17, the emergency commands; 0.2: the suite, AC-R1 – AC-R15). Each criterion names the requirements it verifies. "Reference runs" are the Windows measurements on the
 SB3 15" (`../research/02-windows-measurements-sb3.md`, raw data in `../research/raw/arbeitsordner/windows-ergebnis/`).
 
 Test levels:
@@ -155,7 +155,7 @@ model at 100 °C is reported, not judged (the CPU model is the SB3's; Windows on
 | AC-L1 | **Best performance, Surface PSU, 30 min sustained CPU load:** `I_VTS1` settles at 48.0 ± 0.5 °C, system power plateaus at 32 ± 3 W, no emergency state, and PL1 releases to 30 W after the load ends. | G-1, NFR-1 | D |
 | AC-L2 | **Recommended on AC and on battery, 15 min load each:** the ceilings are 25/25 and 13/15 W. The skin controller cuts in at the U_on of the set when `I_VTS1` reaches 47 °C. | G-1 | D |
 | AC-L3 | **psys on Linux no longer binds with the Surface PSU:** system power under CPU+GPU load exceeds 40 W (the old firmware PL2), while the skin and battery limits hold. | G-1, FR-I4 | D |
-| AC-L4 | **Dry-run for 3 days of normal use:** no crash, no invalid core input except as documented, CPU < 0.5 %, memory < 50 MB. | FR-M4, NFR-4, NFR-5 | D |
+| AC-L4 | **Dry-run for 3 days of normal use:** no crash, no invalid core input except as documented, CPU < 0.5 %, memory < 50 MB (VmHWM of the process and cgroup `anon`; systemd's memory peak includes page cache and is reported only, NFR-4). | FR-M4, NFR-4, NFR-5 | D |
 | AC-L5 | The status file and the journal show the controller states and limits during AC-L1, and the replay tool reproduces the same limits from the recorded inputs. | FR-M1, FR-M2, FR-M6 | D, R |
 
 ## Mid-term (L2 release)

@@ -359,6 +359,7 @@ class Daemon:
 
         self.guard = supervisor.Guard(self.skin_refs, self.cpu_ref)
         self.foreign = supervisor.ForeignWatch()
+        self.unit_start_ms = supervisor.unit_start_ms if args.root == "/" else supervisor.no_unit_start   # plan L8
         self.series = monitor.Series(args.state_dir, self._series_columns())
         self.ctl_states = {c.line.id: c.state for c in self.graph.controllers}
         self.last_slider = None
@@ -375,8 +376,10 @@ class Daemon:
         self.msr_copy_checked = False         # spec kernel-mmio-daemon 3: MSR copy back at its snapshot value before the first write
         self.mmio_unreadable_logged = False   # the reason is logged once per run (spec kernel-mmio-daemon 8.3 E)
 
-        tested = "tested" if (p and p.tested) else ("untested profile" if p else "no profile")
-        self.log("notice", f"device {self.device.product!r} ({tested}), blob form {self.loaded.form}, "
+        # Product, SKU and profile file, so that the log says which profile runs (a SKU profile and a name profile can share the
+        # product name, plan C4/C5).
+        prof = f"profile {p.file} ({'tested' if p.tested else 'untested'})" if p else "no profile"
+        self.log("notice", f"device {self.device.product!r}, SKU {self.device.sku!r}, {prof}, blob form {self.loaded.form}, "
                            f"{len(self.loaded.parsed.algorithms)} lines, variant {variant}, mode {self.mode}")
         for note in (p.notes if p else ()):
             self.log("info", note)
@@ -551,6 +554,13 @@ class Daemon:
         return any(self.values.get(r) is None or r in held for r in refs
                    if r.guid not in (inp.POWER, INTERNAL_NODE) and r not in absent)
 
+    def _by_known_writer(self, c, now_ms: int) -> bool:
+        """PL4 set to 0 shortly after `surface-rapl.service` started: that unit's write (plan L8, spec supervisor 5)."""
+        if c.ref != ChannelRef(LIMITS_GUID, 53) or c.found_uw != 0:
+            return False
+        started = self.unit_start_ms(supervisor.KNOWN_PL4_UNIT)
+        return started is not None and 0 <= now_ms - started <= supervisor.KNOWN_WRITER_MS
+
     def _enter(self, state: str, reason: str) -> None:
         if state == self.state:
             return
@@ -635,6 +645,12 @@ class Daemon:
             changed = self.outputs.foreign_changes()
             msr_changed = self.outputs.msr_copy_changes(self.snapshot.values) if mmio and self.msr_copy_checked else []
             changed += msr_changed
+            known = [c for c in changed if self._by_known_writer(c, now_ms)]
+            if known:
+                self.log("warning", f"limit changed by {supervisor.KNOWN_PL4_UNIT} (package surface-control): "
+                                    + ", ".join(map(_foreign_text, known)) + "; written again, not counted as a foreign change "
+                                    "(plan L8)")
+            changed = [c for c in changed if c not in known]
             if changed:
                 self.log("warning", "limit changed by another process: " + ", ".join(map(_foreign_text, changed)))
                 if self.foreign.record(now_ms):

@@ -14,7 +14,7 @@ PL1 = "sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw"
 PL2 = "sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw"
 
 
-def blob_text(absent_sensor=False, absent_on_written=False, extra=(), node_controller=False):
+def blob_text(absent_sensor=False, absent_on_written=False, extra=(), node_controller=False, pl4=False):
     b = BlobBuilder()
     b.input_channel(TEMP, 509, 3681, 2731)
     b.output_channel(LIMITS, 51, 25000, 31000, 7500)
@@ -26,6 +26,11 @@ def blob_text(absent_sensor=False, absent_on_written=False, extra=(), node_contr
     b.line(G["min_max"], 3, [(VN, 1), (VN, 2)], [(LIMITS, 51)], [30000, 8500, 15000, 0], stage=1)
     b.line(G["lookup_table"], 4, [(SYSTEM, 1)], [(LIMITS, 52)], [6, 25000, 25000, 1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6,
                                                                  25000, 15000, 40000, 25000, 61000, 35000])
+    if pl4:
+        # PL4 from the slider alone (no EC input), as a profile with pl4 = true writes it.
+        b.output_channel(LIMITS, 53, 100000, 120000, 20000)
+        b.line(G["lookup_table"], 5, [(SYSTEM, 1)], [(LIMITS, 53)], [6, 25000, 25000, 1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6,
+                                                                     90000, 90000, 105000, 90000, 105000, 90000])
     if absent_sensor:
         # A second controller on TEMP/609, which the fake system does not provide; it feeds a log-only output (dGPU 201).
         b.line(G["pid_sets"], 10, [(TEMP, 609), (SYSTEM, 1)], [(VN, 10)], [20, 1, 15, 4, 0], divider=1)
@@ -118,6 +123,60 @@ class DaemonTest(unittest.TestCase):
         self.fs.write(PL1, 12000000)
         d.cycle(4000)
         self.assertEqual(self.fs.read(PL1), "12000000")              # then hands off
+        d.stop()
+
+    # --- plan L8: surface-rapl.service writes PL4 = 0 after every resume ---
+    PL4 = "sys/class/powercap/intel-rapl:0/constraint_2_power_limit_uw"
+
+    def _pl4_daemon(self, log):
+        with open(self.blob, "w") as f:
+            f.write(blob_text(pl4=True))
+        d = self.start("--control", stream=log)
+        d.cycle(0)
+        self.assertEqual(self.fs.read(self.PL4), "105000000")          # performance on AC
+        return d
+
+    def test_pl4_zero_by_surface_rapl_is_logged_and_not_counted(self):
+        log = io.StringIO()
+        d = self._pl4_daemon(log)
+        for t in (1000, 2000, 3000, 4000):
+            d.unit_start_ms = lambda unit, t=t: t - 200 if unit == "surface-rapl.service" else None
+            self.fs.write(self.PL4, 0)
+            d.cycle(t)
+            self.assertEqual(self.fs.read(self.PL4), "105000000")      # written again
+        self.assertEqual(d.state, "control")
+        text = log.getvalue()
+        self.assertEqual(text.count("limit changed by surface-rapl.service (package surface-control): PL4 (105 -> 0 W)"), 4)
+        self.assertNotIn("another process", text)
+        d.stop()
+
+    def test_pl4_zero_long_after_surface_rapl_still_counts(self):
+        """Only a write shortly after the unit started is its own; any other writer still counts (spec supervisor 5)."""
+        log = io.StringIO()
+        d = self._pl4_daemon(log)
+        d.unit_start_ms = lambda unit: 1000 - 31000                    # started 31 s before the first change
+        for t in (1000, 2000, 3000):
+            self.fs.write(self.PL4, 0)
+            d.cycle(t)
+        self.assertEqual(d.state, "yielded")
+        self.assertIn("limit changed by another process: PL4 (105 -> 0 W)", log.getvalue())
+        d.stop()
+
+    def test_pl4_to_another_value_counts_even_after_surface_rapl(self):
+        """The unit's script writes 0 and nothing else [C]; another value comes from someone else."""
+        d = self._pl4_daemon(io.StringIO())
+        d.unit_start_ms = lambda unit: 0
+        for t in (1000, 2000, 3000):
+            self.fs.write(self.PL4, 50000000)
+            d.cycle(t)
+        self.assertEqual(d.state, "yielded")
+        d.stop()
+
+    def test_start_line_names_sku_and_profile_file(self):
+        log = io.StringIO()
+        d = self.start(stream=log)
+        self.assertIn("device 'Surface Book 3', SKU 'Surface_Book_3_1899', profile surface-book-3-15.toml (untested), blob form",
+                      log.getvalue())
         d.stop()
 
     def test_absent_controller_input_is_no_emergency(self):

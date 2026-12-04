@@ -240,5 +240,31 @@ class ForeignTest(unittest.TestCase):
         self.assertFalse(f.record(80000))
 
 
+class KnownWriterTest(unittest.TestCase):
+    """plan L8: when surface-rapl.service last started, from systemd's monotonic timestamp in µs."""
+
+    def _start(self, stdout=None, exc=None):
+        from unittest import mock
+        import subprocess
+        def run(cmd, **kw):
+            self.assertEqual(cmd, ["systemctl", "show", "-P", "InactiveExitTimestampMonotonic", "surface-rapl.service"])
+            if exc:
+                raise exc
+            return subprocess.CompletedProcess(cmd, 0, stdout, "")
+        with mock.patch.object(supervisor.subprocess, "run", run):
+            return supervisor.unit_start_ms("surface-rapl.service")
+
+    def test_started(self):
+        self.assertEqual(self._start("76506299103\n"), 76506299)
+
+    def test_never_started_or_unknown(self):
+        self.assertIsNone(self._start("0\n"))
+        self.assertIsNone(self._start(""))
+        self.assertIsNone(self._start(exc=FileNotFoundError()))
+
+    def test_no_query_for_another_root(self):
+        self.assertIsNone(supervisor.no_unit_start("surface-rapl.service"))
+
+
 if __name__ == "__main__":
     unittest.main()
