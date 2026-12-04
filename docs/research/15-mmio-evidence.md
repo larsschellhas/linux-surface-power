@@ -1,6 +1,6 @@
 # Evidence for the MMIO write path of PL1/PL2 (per platform type)
 
-23.11.2026, updated 24.11.2026 (SB3 module tests) and 28.11.2026 (tester kit runs). Basis of `specs/kernel-mmio-rapl.md`. Markers as in `README.md`: [C] driver code or kernel source, [M] measured, [H] hypothesis.
+23.11.2026, updated 24.11.2026 (SB3 module tests), 28.11.2026 (tester kit runs) and 05.12.2026 (access width). Basis of `specs/kernel-mmio-rapl.md`. Markers as in `README.md`: [C] driver code or kernel source, [M] measured, [H] hypothesis.
 Nothing here names Windows functions or reproduces code; it states behaviour, registers and parameters.
 
 ## 1. What the Windows CPU client writes [C]
@@ -21,8 +21,13 @@ devices), `463d42bc` (Pro 10), `3db5fe38` (Pro 10 5G), `f884dca0` (Laptop 7 5G).
 | 59 | PL3 | MSR `0x615`, bits 12:0 (Gemini Lake: MMIO `0x71f0`) | `0x1fff` | none |
 
 - The Gemini Lake table (PL1/PL2 at `0x70a8`) exists in every build but no package of the corpus creates that platform type.
-- Written value = (mW × scale / 1000 & mask) | OR-bits, read-modify-write of the target. The access width of the MMIO write is not established (dword at `0x59a4`
-  in most tables, a shifted qword in two) [H]; the kernel's MMIO zone uses 64-bit reads and writes of `0x59a0` [C].
+- Written value = (mW × scale / 1000 & mask) | OR-bits, read-modify-write of the target.
+- **Access width: 64 bit** [C, decompiled and checked in the disassembly, 05.12.2026, builds `8030e5ac` (Book 3), `18ed0894` (Pro 7+, Pro 8), `463d42bc`
+  (Pro 10)]: each MMIO entry maps 8 bytes uncached at `MCHBAR` + its offset, and a write is one 64-bit read and one 64-bit write there. PL1 and the window access
+  `0x59a0`; PL2 accesses `0x59a4`, so it covers the PL2 half of the limit register and the four bytes at `0x59a8`, which are written back as read. The kernel's own
+  MMIO zone (`rapl_mmio_write_raw`) and the module read and write 64 bit at `0x59a0` also for PL2 [C, `v7.3-surface-devel`]. The PL2 bits changed are the same;
+  only the address of the access differs. Checked a second way (05.12.2026): each of the three builds maps registers at four places; apart from the write
+  function above, the other three only read, and the only store through a mapped pointer found in the disassembly is that 64-bit write. Replaces the earlier "dword at `0x59a4`", which was never established. The other four builds are not re-read for this.
 - **Windows leaves the MSR copy `0x610` alone** as far as the SMF client goes (channels 56/57 unused). Other Windows components writing it: not checked [H].
 
 ## 2. MCHBAR per platform type [C, Windows constant; M for four devices]
@@ -73,7 +78,6 @@ psys PL1 of 52 W), then held it, consistent with the 28 s window [M for the cour
 On the SB3 [M, 24.11.2026, `specs/kernel-mmio-rapl.md` 5.4]: a limit in the copy takes effect when its **enable** bit is set, with or without clamp, for PL1 and PL2 independently; the clamp alone does nothing; the firmware's state (PL1 enable 0, clamp 1) leaves a written limit without effect. The register survives s2idle; a cold boot restores the firmware value.
 
 ## 5. Open
-- Access width of the Windows write (dword at `0x59a4` in most tables) versus the module's 64-bit read-modify-write (works on the SB3 [M]).
 - The clamp on CPUs other than Ice Lake (on the SB3 not needed [M]); the enabled firmware copies of the Pro 8, 9 and 10 have PL1 clamp 1 and PL2 clamp 0 (raw registers above).
 - Whether the firmware's lock bit (31/63) is set on any device (raw registers show lock 0 on the SB3 [M 23.11.2026], Pro 8, Pro 9, Pro 10 and Laptop 4 Intel 15" [M, testers]).
 - MCHBAR of types 4–8 on devices other than the Pro 9 and Pro 10; Lunar Lake in particular.

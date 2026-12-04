@@ -67,7 +67,10 @@ With the daemon stopped, the firmware's psys limits 25 W (long) / 40 W (short) h
 ## 6. thermald
 Installed: 2.5.6 (Ubuntu unit with `--adaptive`); read: tag `v2.5.6` and master [C]. In 2.5.6, adaptive mode with an MMIO zone writes `enabled=0` to
 `intel-rapl:0` (master no longer does); its RAPL cooling device writes `enabled` 1/0 on the zone it drives; `--workaround-enabled` writes `enabled=0` to the MMIO
-zone every ~30 s (Kaby Lake: directly through `/dev/mem`); no RAPL restore at exit found. Adaptive mode needs an INT3400-type device with GDDV; the SB3 has none.
+zone every ~30 s (Kaby Lake: directly through `/dev/mem`); no RAPL restore at exit found. Adaptive mode needs an INT3400-type device with GDDV; the SB3 has none. The public ACPI dumps of the Pro 8 and Pro 10 for Business have none either [C, 05.12.2026,
+dumps without firmware version]; without it thermald falls back to its default engine, which touches the MMIO zone only with a matching configuration file
+(`thermal-conf.xml` or `.auto`) or `--workaround-enabled` [C].
+Windows writes the MMIO limits with 64-bit read-modify-writes, PL2 at `0x59a4` [C, builds of the Book 3, Pro 8, Pro 10; `../research/15-mmio-evidence.md` 1].
 thermald must not run next to the daemon (`Conflicts=`) (`../specs/kernel-mmio-rapl.md` 7).
 
 ## 7. User-space writes to PL3 are logged by the kernel

@@ -1,6 +1,6 @@
 # Spec: kernel module `surface_rapl_mmio`
 
-Version 0.6, 05.12.2026 (0.6: decisions on the linux-surface form and activation per device, sections 9 and 10; 0.5: Pro 8 and Pro 10 in the table; 0.2 revised after the independent review, 0.3 after test steps 0–3, 0.4 after the tests on the Surface Book 3 15" of
+Version 0.7, 05.12.2026 (0.7: access width and thermald checked, 5.3, 7, 10; 0.6: decisions on the linux-surface form and activation per device, sections 9 and 10; 0.5: Pro 8 and Pro 10 in the table; 0.2 revised after the independent review, 0.3 after test steps 0–3, 0.4 after the tests on the Surface Book 3 15" of
 23.–24.11.2026 and their independent re-check against the raw data). Implements KM-1 … KM-13 of `../requirements/kernel-modules.md`; the
 daemon side (KM-9) is specified in `kernel-mmio-daemon.md`; evidence in `../research/15-mmio-evidence.md`. Markers [C] source or driver,
 [M] measured, [H] hypothesis, [D] design decision. Findings of the first review are marked (R).
@@ -44,7 +44,8 @@ Package domain only, `limits = {PL2}` (so PL1 and PL2). No PL4 constraint: Windo
 ### 5.3 Reads and writes
 - `read_raw`: 64-bit read of a register inside the mapped page, masked. Anything outside: `-EINVAL`.
 - `write_raw`: `-EPERM` unless `allow_write=1` and the module is not being removed; only the limit register `0x59a0`; the mask must lie inside the writable groups (PL1 field 14:0, enable/clamp 16:15, PL1 window 23:17, PL2 field 46:32, enable/clamp 48:47), not the PL2 window 55:49, never bit 31 or 63; a register found locked: `-EPERM`; a PL1 or PL2 below 3 W or an unreadable power unit: `-EINVAL`. The read-modify-write is serialised by a mutex (the core takes only the shared CPU hotplug lock and the powercap store paths take none (R)).
-- Access width: 64-bit read-modify-write [H: Windows uses a 32-bit access at `0x59a4` for PL2 in most tables; the kernel's own zone uses 64-bit accesses and works in the field [C]; on the SB3 64-bit accesses work [M]].
+- Access width: 64-bit read-modify-write at `0x59a0`, as the kernel's own MMIO zone does [C]. Windows also uses 64-bit read-modify-writes; for PL2 it addresses
+  `0x59a4` instead (same bits changed) [C, three builds, `research/15` 1].
 - With `allow_write=1` the module taints the kernel (`TAINT_CPU_OUT_OF_SPEC`) once (KM-4).
 - **Measured on the SB3 (copy disabled) [M]:** a write to a constraint file changes only its field (PL1 14:0, PL2 46:32, PL1 window 23:17; checked bit by bit after every write); the PL2 window, PL1 0 / 2 / 2.875 W and PL2 2 W are refused with `ENODATA` and no change; 3 W is accepted; two concurrent writers (400 writes each on PL1 and PL2 in 8 s) leave every other bit untouched and the last values in place (no control run without the mutex).
 - **Time window:** the core encodes the window itself (`rapl_default_compute_time_window`: value / 976 µs, exponent and fraction **rounded down**) [C]. Measured: 1 s → `0x0a`, 3 s → `0x4b`, 8 s → `0x0d`, 28 s → `0x6e` (= firmware value), 32 s → `0x0f`, 56 s → `0x6f`; the read-back is 0.9994 of the written value and writes back to the same code [M]. Computed with the core's formula: each of the 28 window steps of the Windows client written as its nominal µs value gives the intended code, read-back ratio 0.999424 [C, computation]. This assumes the time unit 1/1024 s (`0x5938` bits 19:16 = 10 on the SB3 [M]).
@@ -118,6 +119,20 @@ For the Pro 8 and Pro 10 entries the code version: taken as `0ac2dd5`, the commi
   - A restore of RAPL values when thermald exits was **not** found (its terminate path restores thermal-zone policies only).
   - Consequence: thermald must not run next to a zone that someone else writes. `surface-powerd` conflicts with it (`supervisor.md` 2.7); the test plan records and stops
     thermald, power-profiles-daemon and tuned (KM-13). On this machine thermald is disabled.
+- **thermald on the table devices** (checked 05.12.2026). The zone could appear without anyone asking (alias, section 9), so what matters is a thermald that runs
+  next to it:
+  - The adaptive engine starts only with an INT3400-family device and its data vault (2.5.6: five ACPI IDs; master: any device bound to the `int3400 thermal`
+    driver) [C]. The installed Ubuntu build checks three more IDs than the tag (`INTC1068`, `INTC10D4`, `INTC10FC`) [C, strings in the binary]. The public ACPI
+    dumps of the Book 3, Pro 8 and Pro 10 for Business define no device with any ID of the kernel's `int3400_thermal` list and no data vault [C, checked in the
+    disassembled tables and again in the raw AML bytes, text and EISA form; the dumps name no firmware version]; the SB3 has no such device, no INT3400
+    thermal zone and no `/dev/acpi_thermal_rel` [M, 05.12.2026].
+  - Without it, `--adaptive` fails and thermald starts its default engine [C, `main.cpp`], which creates the MMIO cooling device only when a configuration file
+    matches the machine [C, `thd_engine_default.cpp`]: `thermal-conf.xml`, a `thermal-conf.xml.auto` in the configuration directory, or one generated from
+    `/dev/acpi_thermal_rel`, which needs the INT3400 driver [C, `thd_parse.cpp`, `thd_trt_art_reader.cpp`]. The other path to the zone, `--workaround-enabled`,
+    is off by default. The SB3's installation has none [M]; the upstream example file matches no real machine. Files shipped by
+    other distributions or written by users are not checked [H].
+  - The testers of the Pro 8 and Pro 10 run thermald with `--adaptive`, without `--workaround-enabled` [M, kit reports 28.11.2026].
+  - So on these devices thermald is expected neither to write the zone nor to disable the MSR zone. The installed binaries being exactly the read source is [H].
 - **The daemon** uses the zone as specified in `kernel-mmio-daemon.md` (KM-9): the MMIO zone for PL1, PL2 and the PL1 window when it is writable, else the MSR zone, never
   both for the same limit. The daemon never loads the module and never sets `allow_write`.
 
@@ -165,7 +180,6 @@ Done on the SB3 24.11.2026: warm restart after a write (firmware value back); mo
 - Findings worth reporting upstream with the patch: the silent wrap of values from 4096 W in `rapl_write_data_raw` (all RAPL zones), and that `set_domain_enable` reports success when the enable bit did not stick (5.4, 5.6).
 
 ## 10. Open points
-- Access width of the Windows write (5.3) [H].
 - The clamp on CPUs other than Ice Lake (5.4); not needed for parity.
 - Restore on a device with an enabled copy (KM-A9, 5.5); read-only report from such a device (KM-A6).
 - Why no burst follows a switch-on, and the burst test without suspend (5.7); S3 and hibernation.
@@ -175,7 +189,6 @@ Done on the SB3 24.11.2026: warm restart after a write (firmware value back); mo
 - Autoload: the prototype has no alias; load it by hand (linux-surface form: section 9). Exception (04.12.2026, plan L9): the beta installation loads it by name at every start of the daemon.
 - Before the linux-surface patch (plan D13), to be closed and not only named:
   - Pro 8: PL2 and the PL1 window have never been written (stage S5 of the kit writes PL1 only).
-  - Access width (5.3): either write as Windows does or show that the 64-bit write is equivalent.
   - Hibernation and S3 (5.7).
-  - thermald: with an alias and a writable zone the zone appears without anyone asking. thermald 2.5.6 in adaptive mode then writes `enabled=0` to `intel-rapl:0`
-    (section 7). Whether the adaptive path runs on a device of the table (INT3400 with a data vault) is not checked [H].
+  - thermald (checked 05.12.2026, section 7): on the table devices it is expected to leave the zone alone. To confirm on a Pro 8 and a Pro 10 [H]: no INT3400
+    device in sysfs and no `thermal-conf.xml` that matches.
