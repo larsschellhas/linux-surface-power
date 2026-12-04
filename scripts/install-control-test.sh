@@ -1,0 +1,72 @@
+#!/bin/sh
+# Installs the current checkout for the supervised control test (docs/control-test.md), as a complete installation:
+#   - a root-owned copy in a venv under /opt/surface-power (the service never runs code from a user's home);
+#   - surface-powerd.service as packaged (sandbox, watchdog, restart), started with --control;
+#   - the sleep hook and surface-power-sleep.service.
+# surface-powerd.service is NOT enabled: the module surface_rapl_mmio is loaded by hand, and a daemon started at boot without it
+# would control through the MSR copy. After a reboot the daemon does not run.
+# Usage (as root):  sh scripts/install-control-test.sh            install or update, then (re)start
+#                   sh scripts/install-control-test.sh --remove   stop and remove everything this script installed
+set -eu
+ROOT=${SURFACE_POWER_INSTALL_ROOT:-}        # tests only
+PREFIX=$ROOT/opt/surface-power
+UNITS=$ROOT/etc/systemd/system
+UNIT=$UNITS/surface-powerd.service
+SLEEP_UNIT=$UNITS/surface-power-sleep.service
+HOOK=$ROOT/usr/lib/systemd/system-sleep/surface-power
+# Written before anything else, so that a half-finished installation can be repeated or removed.
+MARK=$ROOT/var/lib/surface-power/control-test.installed
+ALLOW=$ROOT/sys/module/surface_rapl_mmio/parameters/allow_write
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+
+die() { echo "$*" >&2; exit 1; }
+
+[ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || die "run as root"
+
+if [ "${1:-}" = "--remove" ]; then
+    [ -e "$MARK" ] || { echo "nothing to remove: this script has installed nothing"; exit 0; }
+    systemctl stop surface-powerd.service 2>/dev/null || true
+    systemctl disable --now surface-power-sleep.service 2>/dev/null || true
+    rm -f "$UNIT" "$SLEEP_UNIT" "$HOOK"
+    systemctl daemon-reload
+    rm -rf "$PREFIX"
+    rm -f "$MARK"
+    echo "removed (the time series in /var/lib/surface-power is kept)"
+    exit 0
+fi
+[ -z "${1:-}" ] || die "unknown option: $1"
+
+[ "$(cat "$ALLOW" 2>/dev/null)" = Y ] || die "load the module with allow_write=1 first (docs/control-test.md, step 2)"
+if [ ! -e "$MARK" ]; then
+    # Another installation (dry-run, packaged, by hand) is never overwritten.
+    for f in "$PREFIX" "$UNIT" "$SLEEP_UNIT" "$HOOK" "$UNITS/surface-powerd-dryrun.service" \
+             "$ROOT/usr/lib/systemd/system/surface-powerd.service"; do
+        [ ! -e "$f" ] || die "found another installation ($f); remove it first"
+    done
+    ! systemctl is-active --quiet surface-powerd.service || die "surface-powerd is already running; stop it first"
+fi
+[ -w "$(dirname "$HOOK")" ] || die "cannot write $(dirname "$HOOK") (read-only /usr?); tell us in your issue"
+
+mkdir -p "$(dirname "$MARK")" "$UNITS"
+: > "$MARK"
+systemctl stop surface-powerd.service 2>/dev/null || true      # an update: firmware values back before the code is replaced
+
+# Fresh venv on every install, so that no stale files remain. System site packages give setuptools for an offline build.
+rm -rf "$PREFIX"
+python3 -m venv --system-site-packages "$PREFIX"
+"$PREFIX/bin/pip" install --quiet --no-build-isolation --no-deps --no-cache-dir "$REPO"
+# pip leaves a build directory in the checkout; remove it so the checkout stays clean.
+rm -rf "$REPO/build" "$REPO"/src/*.egg-info
+
+sed -e "s|^ExecStart=/usr/bin/surface-powerd\$|ExecStart=$PREFIX/bin/surface-powerd --control|" \
+    -e "s|^ExecStopPost=/usr/bin/surface-power-reset\$|ExecStopPost=$PREFIX/bin/surface-power-reset|" \
+    "$REPO/packaging/systemd/surface-powerd.service" > "$UNIT"
+install -m 0644 "$REPO/packaging/systemd/surface-power-sleep.service" "$SLEEP_UNIT"
+install -m 0755 "$REPO/packaging/system-sleep/surface-power" "$HOOK"
+modprobe surface_aggregator_cdev                               # EC power data, fan and charging outputs
+systemctl daemon-reload
+systemctl enable surface-power-sleep.service                   # does nothing while the daemon does not run
+systemctl restart surface-powerd.service || true               # the status below shows why a start failed
+sleep 5
+systemctl --no-pager --lines=15 status surface-powerd.service || true
+echo "installed from $(git -C "$REPO" describe --always --dirty 2>/dev/null || echo "$REPO")"

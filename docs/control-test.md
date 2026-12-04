@@ -9,7 +9,8 @@ stays in dry-run. A Pro 9 can join once its module steps have passed and we have
 **Please read first.** This is experimental software. Our safety simulation checks every device profile with the blobs of its devices, and we ask for this test only on devices whose profile passes it ([results](research/17-safety-simulation-results.md)). It runs on a model, not on your device. If your device gets too hot, the daemon may hibernate it, suspend it or power it off, in the last step by force. It tries to hibernate only where resume is set up. Suspend, power-off and forced power-off have been tested on one device, a Surface Book 3 15", with a lowered test temperature. Hibernation has not been tested properly yet: it was not set up on that machine. The daemon can set limits
 **higher** than your firmware does. Save your work, stay at the machine and use the charger. A reboot brings back the firmware values.
 
-All commands run in the checkout.
+All commands run in the checkout. The daemon is installed for the test as a complete installation, which needs Python with `venv` and
+`setuptools` (Debian, Ubuntu: `python3-venv python3-setuptools`).
 
 ## 1. Prepare
 ```bash
@@ -40,12 +41,14 @@ sudo /lib/modules/$(uname -r)/build/scripts/sign-file sha512 /var/lib/shim-signe
 sudo insmod /tmp/srm/surface_rapl_mmio.ko allow_write=1
 ```
 
-## 3. Start the daemon
-It runs as a temporary service: closing the terminal does not stop it, systemd puts the firmware values back if it dies, and nothing is left
-after a reboot.
+## 3. Install and start the daemon
 ```bash
-sudo systemd-run --unit=surface-powerd -p Type=notify -p NotifyAccess=main -p WatchdogSec=30 -p ExecStopPost="/usr/bin/env python3 -B -m surface_power.tools.reset" -E PYTHONPATH=$PWD/src -E PYTHONDONTWRITEBYTECODE=1 /usr/bin/env python3 -m surface_power.daemon --control
+sudo sh scripts/install-control-test.sh
 ```
+This installs a copy of the checkout in `/opt/surface-power`, the service `surface-powerd` as we ship it (sandbox, watchdog, restart after a
+failure) and the sleep hook, which puts the firmware values back before every sleep and resumes control afterwards. The service is not
+enabled: after a reboot the daemon does not run. The script refuses to overwrite another installation of the daemon. After a `git pull`, run
+it again.
 ```bash
 journalctl -fu surface-powerd
 ```
@@ -56,18 +59,21 @@ Some minutes idle, some under load, and **one suspend** of at least a minute. Af
 ```bash
 sudo python3 -B scripts/mmio-pl-read.py | tee after-resume.txt
 ```
-```bash
-cp /run/surface-power/status.json control-status.json
-```
 Stop early if fans or temperatures behave oddly, or the log shows `emergency` or `yielded`.
 
-## 5. Stop
+## 5. Stop and remove
 ```bash
 sudo systemctl stop surface-powerd
 ```
-The log must end with `stopped; firmware values restored`.
+The log must end with `stopped; firmware values restored`. Save the log, the last status and the daemon's time series:
 ```bash
-journalctl -u surface-powerd -b -o cat > control-test.log
+journalctl -b -u surface-powerd -u surface-power-sleep -o short-iso --no-hostname > control-test.log
+```
+```bash
+cp /run/surface-power/status.json control-status.json
+```
+```bash
+cp /var/lib/surface-power/series-*.csv .
 ```
 ```bash
 sudo rmmod surface_rapl_mmio
@@ -75,11 +81,14 @@ sudo rmmod surface_rapl_mmio
 ```bash
 sudo python3 -B scripts/mmio-pl-read.py | tee after-stop.txt
 ```
+```bash
+sudo sh scripts/install-control-test.sh --remove
+```
 Then start thermald again (`sudo systemctl start thermald`; with tuned: `sudo systemctl unmask --runtime tuned tuned-ppd` and
 `sudo systemctl start tuned tuned-ppd`) and your own services.
 
 **If something went wrong** and the log has no `firmware values restored`: reboot.
 
 ## 6. Post
-In your device issue: `control-test.log`, `control-status.json`, `after-resume.txt`, `after-stop.txt`, and anything you noticed. Please look
-through the files first; issues are public.
+In your device issue: `control-test.log`, `control-status.json`, the `series-*.csv` files, `after-resume.txt`, `after-stop.txt`, whether you
+had the machine under load and on battery, and anything you noticed. Please look through the files first; issues are public.
