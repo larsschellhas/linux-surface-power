@@ -1,6 +1,7 @@
 # Control test: the daemon controls your power limits
 
 A first supervised run of about 30 minutes, with the daemon writing PL1 and PL2 through our kernel module, the way Windows does.
+Running it all the time is the next step, the [beta](beta.md).
 
 **Who:** devices whose three module steps and first write passed in `surface-power-check` **and** that are in the module's device table (today
 the Pro 10 for Business `…_2079` and the Pro 8 `…_1983`). The Pro 8 cannot run it yet: its kernel has no temperature sensor node, so the daemon
@@ -92,3 +93,36 @@ Then start thermald again (`sudo systemctl start thermald`; with tuned: `sudo sy
 ## 6. Post
 In your device issue: `control-test.log`, `control-status.json`, the `series-*.csv` files, `after-resume.txt`, `after-stop.txt`, whether you
 had the machine under load and on battery, and anything you noticed. Please look through the files first; issues are public.
+
+## Heat requests (only when we ask, before the beta)
+The daemon may have to put a hot machine to sleep or power it off. This test shows that it really can on your device. For one stage, the
+temperature of the daemon's own hibernate request is lowered from 60 °C to 42 °C, which load reaches; everything else stays as installed.
+Stages 0 and 1 have run on a Surface Book 3 15" (stage 3 we run there before we ask you). Hibernation has not worked in a test on any
+device yet, so stage 1 may behave differently where it is set up.
+
+**Save your work and stay at the machine.** Do steps 1 to 3 first (module loaded, daemon in control). Then one stage at a time; each asks
+you to type `yes` and puts load on the CPU by itself:
+
+Dry run, the request is only logged and nothing sleeps:
+```bash
+sudo python3 scripts/thermal-action-test.py 0
+```
+The machine hibernates (where that is set up) or suspends; wake it with the power button:
+```bash
+sudo python3 scripts/thermal-action-test.py 1
+```
+**The machine powers off:**
+```bash
+sudo python3 scripts/thermal-action-test.py 3
+```
+If a stage says it is too warm to start, let the machine cool. If the temperature is not reached within the time limit, add `--temp 40`.
+Stop if anything else happens than described.
+
+Switch the machine on again (the module is gone and the daemon does not start by itself), then save the log, remove the installation and
+post `heat-test.log` in your device issue:
+```bash
+journalctl -u surface-powerd -u surface-power-sleep --since today -o short-iso --no-hostname > heat-test.log
+```
+```bash
+sudo sh scripts/install-control-test.sh --remove
+```

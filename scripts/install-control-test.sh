@@ -7,6 +7,7 @@
 # would control through the MSR copy. After a reboot the daemon does not run.
 # Usage (as root):  sh scripts/install-control-test.sh            install or update, then (re)start
 #                   sh scripts/install-control-test.sh --remove   stop and remove everything this script installed
+# scripts/install-beta.sh uses it too (SURFACE_POWER_BETA=1; --check: only the checks that can refuse an installation).
 set -eu
 ROOT=${SURFACE_POWER_INSTALL_ROOT:-}        # tests only
 PREFIX=$ROOT/opt/surface-power
@@ -21,7 +22,21 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 die() { echo "$*" >&2; exit 1; }
 
+# Another installation (dry-run, packaged, by hand) is never overwritten.
+check_other() {
+    if [ ! -e "$MARK" ]; then
+        for f in "$PREFIX" "$UNIT" "$SLEEP_UNIT" "$HOOK" "$UNITS/surface-powerd-dryrun.service" \
+                 "$ROOT/usr/lib/systemd/system/surface-powerd.service"; do
+            [ ! -e "$f" ] || die "found another installation ($f); remove it first"
+        done
+        ! systemctl is-active --quiet surface-powerd.service || die "surface-powerd is already running; stop it first"
+    fi
+    [ -w "$(dirname "$HOOK")" ] || die "cannot write $(dirname "$HOOK") (read-only /usr?); tell us in your issue"
+}
+
 [ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || die "run as root"
+[ ! -e "$ROOT/var/lib/surface-power/beta.installed" ] || [ "${SURFACE_POWER_BETA:-}" = 1 ] ||
+    die "the beta is installed: update or remove it with sh scripts/install-beta.sh [--remove]"
 
 if [ "${1:-}" = "--remove" ]; then
     [ -e "$MARK" ] || { echo "nothing to remove: this script has installed nothing"; exit 0; }
@@ -34,18 +49,14 @@ if [ "${1:-}" = "--remove" ]; then
     echo "removed (the time series in /var/lib/surface-power is kept)"
     exit 0
 fi
+if [ "${1:-}" = "--check" ]; then
+    check_other
+    exit 0
+fi
 [ -z "${1:-}" ] || die "unknown option: $1"
 
 [ "$(cat "$ALLOW" 2>/dev/null)" = Y ] || die "load the module with allow_write=1 first (docs/control-test.md, step 2)"
-if [ ! -e "$MARK" ]; then
-    # Another installation (dry-run, packaged, by hand) is never overwritten.
-    for f in "$PREFIX" "$UNIT" "$SLEEP_UNIT" "$HOOK" "$UNITS/surface-powerd-dryrun.service" \
-             "$ROOT/usr/lib/systemd/system/surface-powerd.service"; do
-        [ ! -e "$f" ] || die "found another installation ($f); remove it first"
-    done
-    ! systemctl is-active --quiet surface-powerd.service || die "surface-powerd is already running; stop it first"
-fi
-[ -w "$(dirname "$HOOK")" ] || die "cannot write $(dirname "$HOOK") (read-only /usr?); tell us in your issue"
+check_other
 
 mkdir -p "$(dirname "$MARK")" "$UNITS"
 : > "$MARK"

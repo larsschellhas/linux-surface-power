@@ -66,7 +66,8 @@ Decided 23.11.2026; concept `docs/requirements/kernel-modules.md`, specs `docs/s
   adds `Signed-off-by`; the maintainer does, after reading and testing the code (the DCO is his). Cover letter and changelog say what the
   tool did, how the code was tested, and what could not be tested (`Documentation/process/generated-content.rst`). Commits in this
   repository that touch `kernel/` carry the `Assisted-by` line from the start, so a later `git format-patch` is already honest.
-- **Prototype first:** the module is built in a copy outside the repository, read-only by default, loaded by hand, never by an alias; a
+- **Prototype first:** the module is built in a copy outside the repository, read-only by default, loaded by hand, never by an alias (exception:
+  the beta of plan L9, decided 04.12.2026, installs it and loads it by name with `allow_write=1` at every start of the daemon); a
   device enters the DMI table only with the evidence list of `docs/specs/kernel-mmio-rapl.md` 6. Write tests run step by step on the
   Surface Book 3 with the maintainer's explicit yes before each step; `sudo` only through a terminal tab.
 - **Other hardware only through the tester kit's unlock chain** (decided 27.11.2026, `docs/specs/tester-kit.md` 6.2): testers unlock the stages
@@ -75,7 +76,9 @@ Decided 23.11.2026; concept `docs/requirements/kernel-modules.md`, specs `docs/s
   28.11.2026): a change that cannot act on the SB3, such as a DMI table entry for another device, needs no new SB3 run. The repository informs and can
   block (`kit-evidence.toml`). Outside this chain (loading by hand, other tools, a control run) nothing changes: not on other hardware until the
   maintainer says so. Said on 28.11.2026: the supervised control test of `docs/control-test.md` for devices in the module's table whose module
-  steps and first write passed (module loaded by hand there), before the safety suite B7 exists.
+  steps and first write passed (module loaded by hand there), before the safety suite B7 exists. Said on
+  04.12.2026: the beta (`docs/beta.md`, plan L9) for devices that meet its entry conditions and that he has opened in their issue, and the
+  heat-request test before it.
 - `checkpatch.pl --no-tree -f` and `make W=1` clean before every commit that touches `kernel/`; the checks run against the kernel tree the
   module is meant for (the linux-surface kernel, `v7.3-surface-devel`).
 

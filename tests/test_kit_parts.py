@@ -1,4 +1,6 @@
 """The tester kit's parts: signing cases, the undo with its watchdog (real /bin/sh), load analysis, registers, evidence."""
+import contextlib
+import io
 import json
 import os
 import re
@@ -30,6 +32,14 @@ class Signing(unittest.TestCase):
             self.fs.write("var/lib/shim-signed/mok/MOK.der", "c")
         with mock.patch.object(sh, "run", lambda cmd, timeout=120, **kw: (1, mokutil or "")):
             return signing.decide(self.fs.root)
+
+    def test_the_installer_signs_only_where_it_can(self):
+        for enforce, code in (("N", 0), ("Y", 1)):                # not enforced: nothing to sign; enforced and no key: refused
+            self.fs.write("sys/kernel/security/lockdown", "[none] integrity confidentiality")
+            self.fs.write("sys/module/module/parameters/sig_enforce", enforce)
+            with mock.patch.object(sh, "run", lambda cmd, timeout=120, **kw: (1, "")):
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(signing.main(["/kdir", "/module.ko"], root=self.fs.root), code)
 
     def test_not_enforced_needs_no_key(self):
         self.assertEqual(self.decide("N").case, "A")              # the Pro 7+ report: Secure Boot on, enforcement off

@@ -4,6 +4,7 @@ What decides is `sig_enforce` and lockdown, not Secure Boot [C: kernel/module/si
 `insmod` has the last word.
 """
 import os
+import sys
 from dataclasses import dataclass
 
 from . import read, sh
@@ -70,3 +71,22 @@ def sign(signing: Signing, build_dir: str, module: str) -> tuple[bool, str]:
         return True, "not signed (not needed)"
     code, text = sh.run([os.path.join(build_dir, "scripts/sign-file"), "sha512", signing.key, signing.cert, module])
     return code == 0, f"signed with the key in {os.path.dirname(signing.cert)}" if code == 0 else f"signing failed: {text}"
+
+
+def main(argv: list[str], root: str = "/") -> int:
+    """`signing KDIR MODULE`: sign a module built by scripts/install-beta.sh where signatures are enforced. 0: signed, or no
+    signature needed."""
+    build_dir, module = argv
+    signing = decide(root)
+    if not signing.usable:
+        print(signing.describe(), file=sys.stderr)
+        if signing.case in ("C", "D"):
+            print("set up a signing key first: sudo ./scripts/surface-power-check --setup-signing", file=sys.stderr)
+        return 1
+    ok, how = sign(signing, build_dir, module)
+    print(how, file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

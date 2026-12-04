@@ -162,4 +162,4 @@ Done on the SB3 24.11.2026: warm restart after a write (firmware value back); mo
 - MCHBAR of types 4–8 beyond the Pro 9/10 (`research/15` 5); width of the address field (4.3).
 - Whether the upstream form bounds the values (5.6); in-tree form (9); the exact `Assisted-by` format in mainline (KM-10).
 - The default of `allow_write` in the linux-surface form: read-only by default lets the daemon read the copy through the zone (`kernel-mmio-daemon.md` 8.2 C) but not write it.
-- Autoload: the prototype has no `MODULE_DEVICE_TABLE` (it would match every Microsoft machine); load it by hand.
+- Autoload: the prototype has no `MODULE_DEVICE_TABLE` (it would match every Microsoft machine); load it by hand. Exception (04.12.2026, plan L9): the beta installation loads it by name at every start of the daemon.

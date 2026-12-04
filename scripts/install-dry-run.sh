@@ -16,6 +16,8 @@ MODLOAD=/etc/modules-load.d/surface-power-cdev.conf
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+[ ! -e /var/lib/surface-power/beta.installed ] ||
+    { echo "the beta is installed; remove it first: sh scripts/install-beta.sh --remove" >&2; exit 1; }
 [ ! -e /var/lib/surface-power/control-test.installed ] ||
     { echo "the control test is installed; remove it first: sh scripts/install-control-test.sh --remove" >&2; exit 1; }
 

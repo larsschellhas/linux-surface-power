@@ -63,13 +63,20 @@ The tester kit (`tester-kit.md`) runs this report as one part of its snapshot.
   registers, the kernel registry changes the controller's answers give evidence for (D9–D11), proposed `kit-evidence.toml` entries, and the manual steps that remain.
 
 ## Installing from a checkout
-Both scripts put a root-owned copy of the checkout in a venv under `/opt/surface-power`, with the sleep hook and `surface-power-sleep.service`.
+All of them put a root-owned copy of the checkout in a venv under `/opt/surface-power`, with the sleep hook and `surface-power-sleep.service`.
 - `scripts/install-dry-run.sh`: `surface-powerd-dryrun.service`, enabled (long dry-run, AC-L4).
 - `scripts/install-control-test.sh` (04.12.2026): for `../control-test.md`; `surface-powerd.service` as packaged, with `--control` added, **not
   enabled** (the module is loaded by hand; a daemon started at boot without it would control through the MSR copy). It refuses without a
   writable `surface_rapl_mmio` module, next to any other installation of the daemon, and where `/usr/lib/systemd/system-sleep` cannot be
   written. `--remove` removes only what it installed. Tests `tests/test_install_control_test.py` (fake root, every system tool replaced).
   Run as root on no device yet; the units and the hook are the ones the SB3 runs.
+- `scripts/install-beta.sh` (04.12.2026, plan L9): for `../beta.md`. On top of the control-test installation (which it calls): the module built
+  for the running kernel in a temporary copy, signed where signatures are enforced (`tools/kit/signing.py`), installed under
+  `/lib/modules/<release>/updates` with `options surface_rapl_mmio allow_write=1`; a drop-in of `surface-powerd.service` that loads it by name
+  (`modprobe@`) and starts the daemon only if `allow_write` reads `Y` (`ExecCondition=`: otherwise the unit is skipped, firmware values;
+  checked with transient user units, systemd 255); the unit enabled, thermald disabled until `--remove`. No DKMS. It refuses before any change
+  next to tuned, another installation or another setup of the module, and without headers, build or signature. Tests
+  `tests/test_install_beta.py` (fake root). Run on no device yet.
 
 ## Safety suite (plan B7, gate R6)
 `python3 -I scripts/safety-sim.py [--profile NAME ...] [--only open,loop,daemon] [--quick] [--jobs N] [--out FILE] [--fresh]

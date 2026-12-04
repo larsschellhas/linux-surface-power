@@ -51,7 +51,7 @@ updated in the same commit as every change of state, together with this section 
 | H Outputs to classify (`/71`, modem and arm64 throttle channels, Laptop Studio dGPU) | ⬜ classification open; sensor offset (H6): SAM firmware of 13 packages read on 27.11.2026, no handler on the Go 3, Laptop 5 and Pro 9, whole-kelvin steps on the Pro 10, Pro 11 Intel and Laptop 6 and 7 |
 | I Go 3 / Go 4 (ACPI EC) | 🔄 PL3 target settled 19.11.2026; PROCHOT release ⬜ |
 | J AMD, K Snapdragon | ⬜ 🙋 |
-| L Production: Python reference complete, then Rust or C, packages, release | 🔄 installer ✅, rest ⬜ |
+| L Production: Python reference complete, then Rust or C, packages, release | 🔄 installer ✅; beta for permanent operation before the release (L9, [guide](docs/beta.md)): installer written 04.12.2026, run on no device, open for none; rest ⬜ |
 
 **Goal:** a rollout on every Surface that uses SMF on Windows, working with Secure Boot and without setup beyond the normal
 linux-surface installation.
@@ -198,6 +198,13 @@ from the template if it does not exist yet). With the GitHub CLI (`gh`) logged i
 you.
 
 Without root, the report alone also works and writes nothing: `PYTHONPATH=src python3 -m surface_power.tools.report`.
+
+### Letting the daemon control your power limits
+
+The check above only measures. Two further steps let the daemon really control, each only on devices we have named for it:
+
+1. **[Control test](docs/control-test.md):** about 30 minutes with you at the machine, then removed again. Open to the Pro 10 for Business.
+2. **[Beta](docs/beta.md):** the daemon runs from every boot. Not a release; **open to no device yet.** The entry conditions are in the guide.
 
 ## Confidentiality
 

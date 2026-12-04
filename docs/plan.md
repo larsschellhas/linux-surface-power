@@ -1,6 +1,6 @@
 # Project plan: from the reference device to a rollout on every SMF Surface
 
-Version 1.86, 04.12.2026. This is the single plan of the project: target, work packages, their state, and what comes next. Read it
+Version 1.87, 04.12.2026. This is the single plan of the project: target, work packages, their state, and what comes next. Read it
 first; it is kept current with every change of state (section 7). Evidence markers as in `docs/README.md`: [C] driver code or ACPI
 table, [M] measured, [H] hypothesis, [D] design decision.
 
@@ -157,6 +157,7 @@ kernel interfaces it needs are in the released linux-surface kernel; fail-safe c
 | L6 | Integration with linux-surface (`surface-control` or own service) | ⏳ | talks with the maintainers in kernel#117 / #2383 |
 | L7 | Release process: versioning, changelog, supported-device list (FR-D3), AC-S1–S8 on hardware | ⬜ | – |
 | L8 | Coexistence with `surface-rapl.service` (package `surface-control`): after every resume it writes `0` to `constraint_2_power_limit_uw` (PL4), the daemon reports a foreign change "58.6 W → 0 W" [C script, M journal 21.11.]; whether PL4 is restored afterwards is not shown | 🔄 | decision: order or conflict with the unit, or write PL4 again after resume; check on 23.–25.11. with `cat constraint_2_power_limit_uw` after a resume. C6, 25.11.: the unit ran after both resumes; one change was logged (97.9 W → 0 W), the other not, because a second engine reset after the unit's write cleared the daemon's memory of its own value [M journal, C]; PL4 is rewritten in the next cycle by code [C]. **Read back on the SB3, 26.11.2026** (one s2idle cycle of 32 s, daemon 551631c, sysfs sampled every 20 ms, raw `c6-2026-11/results/pl4-resume-20261126-120449.txt`): PL4 0 (firmware value) over the sleep, 105.375 W 69 ms after the first reading, 0 again 366 ms later (the unit), 105.375 W after another 122 ms, then unchanged for 90 s; no foreign change logged [M]. **Decided (maintainer, 26.11.2026):** the unit goes in the end, because the daemon makes it unnecessary: the daemon replaces it. The unit ships with the package `surface-control` and writes PL4 = 0 at boot and after every suspend [M `dpkg -S`, unit file]. Open (implementation): how the daemon's install takes over without removing the workaround where the daemon does not write PL4 (daemon not running, dry-run, profiles without `pl4`); `Conflicts=` does not fit, since each start of the unit would stop the daemon [D]. Until then logged writes count towards the three that make the daemon yield. **Long-term observation:** 30.11.2026 three such writes in 23 s made the daemon yield for 88.5 min [M, run 2]; 01.12.2026 four quick sleeps gave four in 3.5 min, three no closer than 117 s [M, run 3]. **Decided (maintainer, 04.12.2026):** until the daemon replaces the unit, its writes are ignored for the count: PL4 going to 0 within 30 s after the unit started is logged as a warning naming the unit, PL4 is written again, and the change is not counted (`specs/supervisor.md` 5; unit start from systemd, real root only). Implemented 04.12.2026 with tests (783 pass), `296cb46`. **Installed on the SB3 04.12.2026 15:04** (wheel equal to the commit; `control`, `mmio`, helper ok, `WatchdogUSec` 30 s, start line names `surface-book-3-15.toml` [M, raw `install-2026-12-04-l8/results/`]); not yet seen after a resume |
+| L9 | **Beta: permanent operation before the release** (maintainer, 04.12.2026): a device may run the daemon from every boot before it is rollout-ready. Installation `scripts/install-beta.sh` (module built for the running kernel and signed, loaded by name through the daemon's unit, never by an alias; the daemon starts only with a writable module; after a kernel update it does not start until the script is run again; thermald disabled until removal), guide `beta.md`. **Entry per device, all of:** (a) in the module's table and the control test of `control-test.md` passed; (b) a control run with load, on battery and with a suspend, evaluated without a safety finding; (c) `thermal-action-test.py` stages 0, 1 and 3 passed on that device [D]; (d) its profile passes the safety suite (R6). Before the first tester, on the SB3: the installer (install, reboot, kernel without the module, removal) and stage 3 of the thermal test. The maintainer opens a device in its issue. A beta sets no `tested = true` and is no release (1.1). | 🔄 | installer and guides written 04.12.2026, tests on a fake root; **run on no device; open for no device.** Pro 10: (a) ✓, (b) waiting for the tester (F2), (c) open, (d) ✓. Stage 3 of the thermal test has not run on its own on any device (its path is the first part of stage 4, passed on the SB3) |
 
 ## 3. Work packages in detail
 
@@ -279,6 +280,12 @@ substitute or "not needed on Linux" with evidence (`research/12`, `specs/deviati
 The Python version stays the reference until L1 is reached. Then the production language is decided (Rust or C, OD-2) and the code is
 ported 1:1 against the same specs and tests. Packaging and the linux-surface integration can start earlier with the Python version.
 
+- **L9, the beta (04.12.2026).** The release gates R5 (no setup, Secure Boot) and the global gates wait for kernel work and review; the beta lets
+  testers run permanently before that, with setup of their own (headers, build tools, a signing key where signatures are enforced). It does not
+  meet the principles of section 1 and does not replace any gate. The entry conditions are in the L9 row. Engine check of 04.12.2026 for the
+  Pro 10 blob (112.0.0.104): hibernate request from 54 °C at sensor 509 or 56 °C at 505, shutdown from 56 / 58 °C, so the thermal test (threshold
+  42 °C, abort at 52 °C) stays below the blob's own requests; at 1 % charge without an adapter the blob also asks for hibernate.
+
 ## 4. Help wanted 🙋
 
 What contributors can do now (details for testers: README "Try it on your Surface"; reports go to
@@ -347,6 +354,9 @@ not run on any device.
 **01.12.2026 (1.58):** B7 has run in full with the criteria of 30.11.; item 4 below now applies to what does not pass it (none since 1.79: the two Laptop Studio dGPU blobs passed after B25). B23 changes the daemon: testers who pull now run it, also in the control test. It has not run on any device.
 
 **State on 02.12.2026 (1.81), order unchanged:** track (a) is submitted: the sensor and fan nodes of the Pro 8, Laptop 4 Intel and Pro 7+ are [kernel#213](https://github.com/linux-surface/kernel/pull/213), waiting for review; the overlap with a mainline Pro 8 patch by another author is the maintainer's decision (D11). The Pro 7+ tester was asked for the module steps (track b).
+
+**04.12.2026 (maintainer):** L9 (beta) added. It runs alongside: its next steps are the installer check on the SB3 and the Pro 10 tester's run
+under load (F2). The order of the numbered steps is unchanged.
 
 **State on 28.11.2026 (1.50), order unchanged:** track (a) has the Pro 8 evidence for its sensor node (D11), the Pro 7+ is waiting; track (b) has the first writes on two enabled copies (D5), both are in the module's table since 1.51; next are the push and what a test of the daemon on the `mmio` path on such a device needs; track (c) returned five results, B18 is fixed.
 
@@ -434,6 +444,7 @@ the daemon itself (B8, B9, B10) come before the safety suite because they decide
 | 04.12.2026 | 1.84: the complete control-test installation is pushed (`5c297c4`) and the Pro 10 tester answered (#3, comment 7412970783); F2 waits for the time series and a run under load. |
 | 04.12.2026 | 1.85: long-term run 3 evaluated (01.–04.12., about 50 h awake, 12 of 12 sleeps paused in time, one 151 s detach without `0x53`, no crash, no yield); L8 decided and implemented (writes of `surface-rapl.service` logged, not counted); NFR-4/AC-L4: memory as resident memory and `anon`; C4 conditions written down; DV-13 battery case accepted, new idea I-15 (higher clock floor); new B27 (stand-in after a driver update without reboot); start line names SKU and profile file. |
 | 04.12.2026 | 1.86: L8 installed on the SB3 (`296cb46`, 15:04); the start line confirms the 15" profile. |
+| 04.12.2026 | 1.87: new L9 🔄, a beta for permanent operation before the release, with entry conditions per device; installer `scripts/install-beta.sh`, guide `beta.md`, heat-request test added to the testers' steps. Run on no device, open for no device. |
 | 03.12.2026 | 1.82: B26: be08051 installed on the Surface Book 3 (daemon and sleep hook); the case it fixes has not occurred yet. |
 | 02.12.2026 | 1.81: D9 and D11 (Pro 8, Pro 7+) submitted as kernel#213 (Laptop 4 Intel in an own group `sl4`, `MSHW0110` unchanged; Pro 7+ with the fan node, maintainer); testers told in #2, #4, #6, the Pro 7+ tester asked for S2–S5 (D5); found afterwards: a mainline Pro 8 patch by Emfox Zhou (20.11.) and a user report of a Pro 8 running both nodes (linux-surface#2427), overlap with #213 open for the maintainer; help wanted: Pro 8 LTE, Pro 7+ without a fan, ACPI ID of the Laptop 4 AMD 13.5". |
 | 02.12.2026 | 1.80: new B26 🔄 (long-term run 2): the daemon's watchdog is off during a pause after a successful restore, and the sleep hook signals only the main process of active units. |
