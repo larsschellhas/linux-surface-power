@@ -16,7 +16,12 @@ STUBS = {
     "modprobe": 'echo "modprobe $*" >> "$CALLS"',
     "sleep": ":",
     "git": "echo test",
-    "python3": 'for last; do :; done\nmkdir -p "$last/bin"\nprintf "#!/bin/sh\\n" > "$last/bin/pip"\nchmod +x "$last/bin/pip"',
+    "python3": '''for last; do :; done
+mkdir -p "$last/bin"
+printf "#!/bin/sh\\n" > "$last/bin/pip"
+chmod +x "$last/bin/pip"
+printf '#!/bin/sh\\nexit "${DGPU_RC:-0}"\\n' > "$last/bin/python3"
+chmod +x "$last/bin/python3"''',
 }
 
 
@@ -71,7 +76,8 @@ class InstallControlTest(unittest.TestCase):
             return f.read().splitlines()
 
     INSTALLED = ("etc/systemd/system/surface-powerd.service", "etc/systemd/system/surface-power-sleep.service",
-                 "usr/lib/systemd/system-sleep/surface-power", "opt/surface-power")
+                 "usr/lib/systemd/system-sleep/surface-power", "etc/systemd/system/surface-gpu-clockd.service",
+                 "etc/systemd/system/surface-gpu-clockd.socket", "opt/surface-power")
 
     def test_installs_the_packaged_units_and_the_sleep_hook(self):
         r = self.run_script()
@@ -85,10 +91,29 @@ class InstallControlTest(unittest.TestCase):
             packaged = f.read()
         self.assertEqual([x for x in unit.splitlines() if not x.startswith("Exec")],
                          [x for x in packaged.splitlines() if not x.startswith("Exec")])
+        self.assertIn(f"ExecStart={self.root}/opt/surface-power/bin/surface-gpu-clockd\n",
+                      self.read("etc/systemd/system/surface-gpu-clockd.service"))
+        self.assertIn("systemctl enable --now surface-gpu-clockd.socket", self.called())
         self.assertIn("systemctl enable surface-power-sleep.service", self.called())
         self.assertIn("systemctl restart surface-powerd.service", self.called())
         # Never at boot: the module is loaded by hand.
         self.assertFalse([c for c in self.called() if "enable" in c and "surface-powerd" in c])
+
+    HELPER = ("etc/systemd/system/surface-gpu-clockd.service", "etc/systemd/system/surface-gpu-clockd.socket")
+
+    def test_the_helper_follows_the_blob(self):
+        # no dGPU limit in the blob: no helper; the rest is installed
+        self.assertEqual(self.run_script(DGPU_RC="1").returncode, 0)
+        self.assertFalse([rel for rel in self.HELPER if self.exists(rel)])
+        self.assertFalse([c for c in self.called() if "enable" in c and "gpu-clockd" in c])
+        self.assertTrue(self.exists("etc/systemd/system/surface-powerd.service"))
+        # a blob that cannot be read is not a "no"
+        self.assertEqual(self.run_script(DGPU_RC="2").returncode, 0)
+        self.assertTrue(all(self.exists(rel) for rel in self.HELPER))
+        # an update that finds none takes it away again
+        self.assertEqual(self.run_script(DGPU_RC="1").returncode, 0)
+        self.assertFalse([rel for rel in self.HELPER if self.exists(rel)])
+        self.assertIn("systemctl disable surface-gpu-clockd.socket", self.called())
 
     def test_refuses_without_a_writable_module(self):
         self.put("sys/module/surface_rapl_mmio/parameters/allow_write", "N\n")
@@ -123,7 +148,11 @@ class InstallControlTest(unittest.TestCase):
         for rel in self.INSTALLED:
             self.assertFalse(self.exists(rel), rel)
         self.assertTrue(self.exists("var/lib/surface-power/series-20261204.csv"))
-        self.assertIn("systemctl disable --now surface-power-sleep.service", self.called())
+        calls = self.called()
+        self.assertIn("systemctl disable --now surface-power-sleep.service", calls)
+        # the daemon stops first: its reset needs the helper
+        self.assertLess(calls.index("systemctl stop surface-powerd.service"),
+                        calls.index("systemctl disable --now surface-gpu-clockd.socket"))
 
 
 if __name__ == "__main__":

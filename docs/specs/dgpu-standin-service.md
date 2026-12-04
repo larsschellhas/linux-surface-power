@@ -164,6 +164,8 @@ hold it next to the blob parser, the EC transport and all other outputs.
 `surface-gpu-clockd.service` and `.socket` next to the daemon's units; the daemon's unit gets `Wants=` and `After=` on the socket. The helper is
 installed and enabled only for the stand-in; without an NVIDIA GPU its socket stays unused. The daemon's `CapabilityBoundingSet` is unchanged.
 The dry-run unit needs no helper.
+The installers from a checkout (`tools.md`) install it only where the device's blob has output 201 (`tools/dgpu_output.py`), so that the
+choice does not depend on whether a Surface Book's base is attached at that moment; where the blob cannot be read, they install it.
 
 ## 9. Measurements before implementing (SB3, each with the maintainer's yes)
 | ID | Question | How | Needs |

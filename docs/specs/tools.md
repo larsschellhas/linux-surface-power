@@ -63,7 +63,9 @@ The tester kit (`tester-kit.md`) runs this report as one part of its snapshot.
   registers, the kernel registry changes the controller's answers give evidence for (D9–D11), proposed `kit-evidence.toml` entries, and the manual steps that remain.
 
 ## Installing from a checkout
-All of them put a root-owned copy of the checkout in a venv under `/opt/surface-power`, with the sleep hook and `surface-power-sleep.service`.
+All of them put a root-owned copy of the checkout in a venv under `/opt/surface-power`, with the sleep hook and `surface-power-sleep.service`;
+the control-test and beta installations also with the dGPU clock helper (`surface-gpu-clockd.socket` and `.service`) where the
+device's blob has `0B7B5350/201` (`python3 -m surface_power.tools.dgpu_output`; installed too where the blob cannot be read).
 - `scripts/install-dry-run.sh`: `surface-powerd-dryrun.service`, enabled (long dry-run, AC-L4).
 - `scripts/install-control-test.sh` (04.12.2026): for `../control-test.md`; `surface-powerd.service` as packaged, with `--control` added, **not
   enabled** (the module is loaded by hand; a daemon started at boot without it would control through the MSR copy). It refuses without a

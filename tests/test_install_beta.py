@@ -40,7 +40,9 @@ esac
 for last; do :; done
 mkdir -p "$last/bin"
 printf "#!/bin/sh\\n" > "$last/bin/pip"
-chmod +x "$last/bin/pip"''',
+chmod +x "$last/bin/pip"
+printf '#!/bin/sh\\nexit "${DGPU_RC:-0}"\\n' > "$last/bin/python3"
+chmod +x "$last/bin/python3"''',
 }
 
 
@@ -103,7 +105,8 @@ class InstallBeta(unittest.TestCase):
     DROPIN = "etc/systemd/system/surface-powerd.service.d/50-beta.conf"
     UNIT = "etc/systemd/system/surface-powerd.service"
     MARK = "var/lib/surface-power/beta.installed"
-    INSTALLED = (KO, OPTIONS, DROPIN, UNIT, MARK, "opt/surface-power", "usr/lib/systemd/system-sleep/surface-power")
+    INSTALLED = (KO, OPTIONS, DROPIN, UNIT, MARK, "opt/surface-power", "usr/lib/systemd/system-sleep/surface-power",
+                 "etc/systemd/system/surface-gpu-clockd.service", "etc/systemd/system/surface-gpu-clockd.socket")
 
     def assert_untouched(self, r, words):
         self.assertNotEqual(r.returncode, 0)

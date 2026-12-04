@@ -47,7 +47,8 @@ sudo insmod /tmp/srm/surface_rapl_mmio.ko allow_write=1
 sudo sh scripts/install-control-test.sh
 ```
 This installs a copy of the checkout in `/opt/surface-power`, the service `surface-powerd` as we ship it (sandbox, watchdog, restart after a
-failure) and the sleep hook, which puts the firmware values back before every sleep and resumes control afterwards. The service is not
+failure), the sleep hook, which puts the firmware values back before every sleep and resumes control afterwards, and, where your
+device's configuration has a limit for an NVIDIA GPU, the helper that applies it as a clock cap. The service is not
 enabled: after a reboot the daemon does not run. The script refuses to overwrite another installation of the daemon. After a `git pull`, run
 it again.
 ```bash
