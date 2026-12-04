@@ -1,6 +1,6 @@
 # Requirements and concept: kernel modules for the Surface power limits
 
-Version 0.4, 28.11.2026 (0.4: KM-A6, KM-A8, KM-A9 after the tester runs on a Pro 10 and a Pro 8; 0.2 after the independent review of 23.11.; 0.3 after the tests on the Surface Book 3 15" and their re-check: KM-9 and KM-12 made precise, state and evidence per acceptance criterion). Decisions of the maintainer of 23.11.2026 (`plan.md` D5, D6). Markers as in `requirements.md`.
+Version 0.5, 05.12.2026 (0.5: KM-4 applies to the prototype; the linux-surface form is writable on table devices; 0.4: KM-A6, KM-A8, KM-A9 after the tester runs on a Pro 10 and a Pro 8; 0.2 after the independent review of 23.11.; 0.3 after the tests on the Surface Book 3 15" and their re-check: KM-9 and KM-12 made precise, state and evidence per acceptance criterion). Decisions of the maintainer of 23.11.2026 (`plan.md` D5, D6). Markers as in `requirements.md`.
 
 ## 1. Concept
 The SMF daemon (`src/`) computes PL1/PL2/PL3 like Windows' SMF and writes them through Linux interfaces. Windows writes PL1/PL2 to the MMIO copy
@@ -22,7 +22,7 @@ The prototype is licensed GPL-2.0-only (it uses GPL-only kernel interfaces) and 
 | KM-1 | Each module is independent of the daemon and of every Surface-specific user-space component. | Reuse; upstream. |
 | KM-2 | **Opt-in per device**: a module acts only on devices in its DMI table; every entry needs the evidence of `specs/kernel-mmio-rapl.md` 6. No generic activation by CPU model or PCI ID. | `CLAUDE.md` kernel rules: proven command, instance, payload, affected devices. |
 | KM-3 | A module that finds the kernel's own interface (00:04.0 present, `intel-rapl-mmio` registered) does nothing. | No duplicate zones. |
-| KM-4 | Read-only by default; writing needs an explicit module parameter and taints the kernel (`TAINT_CPU_OUT_OF_SPEC`). | Safe first load on a tester's device. |
+| KM-4 | Prototype: read-only by default; writing needs an explicit module parameter and taints the kernel (`TAINT_CPU_OUT_OF_SPEC`). linux-surface form (decided 05.12.2026, plan D13): a device in the table is writable directly, without parameter and taint. | Safe first load on a tester's device; no extra setup in the final form (KM-8). |
 | KM-5 | No access to firmware lock bits, to registers outside the evidence table, or to PL4/psys through the MMIO module. | Windows writes PL4 and psys through the MSR. |
 | KM-6 | The module records the limit register as found at load and, after the zone is gone, writes it back if it changed (KM-11). | Same promise as the daemon (FR-S1). |
 | KM-7 | Every refusal is logged once with the reason (not in table, MCHBAR mismatch, device present, register locked). | Support. |

@@ -1,6 +1,6 @@
 # Spec: kernel module `surface_rapl_mmio`
 
-Version 0.5, 28.11.2026 (0.5: Pro 8 and Pro 10 in the table; 0.2 revised after the independent review, 0.3 after test steps 0–3, 0.4 after the tests on the Surface Book 3 15" of
+Version 0.6, 05.12.2026 (0.6: decisions on the linux-surface form and activation per device, sections 9 and 10; 0.5: Pro 8 and Pro 10 in the table; 0.2 revised after the independent review, 0.3 after test steps 0–3, 0.4 after the tests on the Surface Book 3 15" of
 23.–24.11.2026 and their independent re-check against the raw data). Implements KM-1 … KM-13 of `../requirements/kernel-modules.md`; the
 daemon side (KM-9) is specified in `kernel-mmio-daemon.md`; evidence in `../research/15-mmio-evidence.md`. Markers [C] source or driver,
 [M] measured, [H] hypothesis, [D] design decision. Findings of the first review are marked (R).
@@ -149,6 +149,17 @@ Done on the SB3 24.11.2026: warm restart after a write (firmware value back); mo
 (read-only report) and KM-A9 (unload with an enabled copy) on a Pro 8, 9 or 10.
 
 ## 9. Upstream form
+- **Decided 05.12.2026 (maintainer), linux-surface form (plan D13):** a device in the table is writable directly: no `allow_write`, no `unsafe_platform`, and with the
+  parameter gone no taint [D]. Loading alone writes nothing. The prototype here keeps both parameters, because the tester kit and the beta use them.
+- **Activation per device** [C, `v7.3-surface-devel` `96cd24ea`]:
+  - `surface_aggregator_registry` binds ACPI IDs of the platform hub (`MSHWxxxx`), needs the SAM controller and registers software nodes, of which only SSAM
+    clients become devices (`__ssam_register_clients` skips every other node). An ID covers variants for which there is no evidence (`MSHW0117`: both Book 3
+    sizes).
+  - `surface_gpe`, a Surface driver without the EC, keeps its own DMI table (product name or SKU), has a hand-written
+    `MODULE_ALIAS("dmi:*:svnMicrosoftCorporation:pnSurface*:*")` and creates its own platform device.
+  - `MODULE_DEVICE_TABLE(dmi, ...)` does not work for a SKU table: `scripts/mod/file2alias.c` has no `DMI_PRODUCT_SKU`, the match is dropped from the alias, which
+    would then name the vendor only.
+  - **Proposal [D, to be confirmed with qzed]:** the `surface_gpe` pattern: own DMI table with exact SKUs, hand-written `MODULE_ALIAS`, nothing in the registry.
 - First a linux-surface patch (like #190/#195), one commit per feature, sign-off by the maintainer after he has read and tested the code, AI assistance disclosed with `Assisted-by: LLM [tools]` and in the changelog (rule read in the linux-surface tree 23.11.2026 [C]; re-read in mainline before submission). Mainline later (`plan.md` E4: linux-pm, int340x maintainers).
 - The prototype's primitive table is a copy that follows the 7.3.4 header and must be re-checked for each kernel (KM-A1). Reusing `proc_thermal_rapl_add()` as first suggested does **not** work as is (R): it needs a private header and a `pci_dev`, keeps a static singleton, and registers PL4 and the DRAM domain, which KM-5 excludes. The upstream shape is open: either a stub device that satisfies the native driver (then PL4/DRAM appear and the daemon must not use them) or a new, smaller zone; the linux-pm and int340x maintainers will probably want the same zone as the native driver (`intel-rapl-mmio` with the usual constraints).
 - Findings worth reporting upstream with the patch: the silent wrap of values from 4096 W in `rapl_write_data_raw` (all RAPL zones), and that `set_domain_enable` reports success when the enable bit did not stick (5.4, 5.6).
@@ -161,5 +172,10 @@ Done on the SB3 24.11.2026: warm restart after a write (firmware value back); mo
 - Lock bits on the Pro 8 (SB3, Pro 9, Pro 10: 0 [M]).
 - MCHBAR of types 4–8 beyond the Pro 9/10 (`research/15` 5); width of the address field (4.3).
 - Whether the upstream form bounds the values (5.6); in-tree form (9); the exact `Assisted-by` format in mainline (KM-10).
-- The default of `allow_write` in the linux-surface form: read-only by default lets the daemon read the copy through the zone (`kernel-mmio-daemon.md` 8.2 C) but not write it.
-- Autoload: the prototype has no `MODULE_DEVICE_TABLE` (it would match every Microsoft machine); load it by hand. Exception (04.12.2026, plan L9): the beta installation loads it by name at every start of the daemon.
+- Autoload: the prototype has no alias; load it by hand (linux-surface form: section 9). Exception (04.12.2026, plan L9): the beta installation loads it by name at every start of the daemon.
+- Before the linux-surface patch (plan D13), to be closed and not only named:
+  - Pro 8: PL2 and the PL1 window have never been written (stage S5 of the kit writes PL1 only).
+  - Access width (5.3): either write as Windows does or show that the 64-bit write is equivalent.
+  - Hibernation and S3 (5.7).
+  - thermald: with an alias and a writable zone the zone appears without anyone asking. thermald 2.5.6 in adaptive mode then writes `enabled=0` to `intel-rapl:0`
+    (section 7). Whether the adaptive path runs on a device of the table (INT3400 with a data vault) is not checked [H].
