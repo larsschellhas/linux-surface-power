@@ -2,7 +2,7 @@
 # device's blob. Its own profile, matched by SKU, so that `tested` can never reach the 13" or another variant (plan C4, C5).
 # SKU: Microsoft's SKU reference (learn.microsoft.com, surface-system-sku-reference, read 26.11.2026: 15" 1899, 13" 1900),
 # measured on the reference device. The options must stay the same as in surface-book-3.toml (a test checks it).
-tested = false          # the maintainer's decision (plan C4)
+tested = true           # the maintainer's decision of 05.12.2026 (plan C4): all four conditions met on the reference device
 
 [match]
 product_name = "Surface Book 3"

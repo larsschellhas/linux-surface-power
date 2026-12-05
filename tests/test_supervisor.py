@@ -64,7 +64,8 @@ class DetectTest(unittest.TestCase):
         classic = {"surface-book-3.toml", "surface-book-3-15.toml", "surface-pro-8.toml", "surface-go-3.toml", "surface-laptop-go.toml",
                    "surface-laptop-studio.toml", "surface-laptop-3-amd.toml", "surface-laptop-4-amd.toml"}
         self.assertTrue(all((p.variant == "classic") == (p.file in classic) for p in supervisor.load_profiles()))
-        self.assertFalse(any(p.tested for p in supervisor.load_profiles()))
+        # only the reference device is tested (plan C4, 05.12.2026); every other profile, the SB3 name profile included, is not
+        self.assertEqual({p.file for p in supervisor.load_profiles() if p.tested}, {"surface-book-3-15.toml"})
         # no SKU is matched by two profiles
         skus = [s for p in supervisor.load_profiles() for s in (p.sku or ())]
         self.assertEqual(len(skus), len(set(skus)))

@@ -95,8 +95,15 @@ class DaemonTest(unittest.TestCase):
         d.stop()
 
     def test_untested_device_defaults_to_dry_run(self):
+        self.fs.write("sys/class/dmi/id/product_sku", "Surface_Book_3_1900")     # the 13": name profile, untested
         d = self.start()
         self.assertEqual(d.mode, "dry-run")
+        d.stop()
+
+    def test_tested_profile_defaults_to_control(self):
+        """The SB3 15" profile is tested (plan C4): the daemon runs control without --control."""
+        d = self.start()
+        self.assertEqual(d.mode, "control")
         d.stop()
 
     def test_control_writes_and_restores(self):
@@ -175,7 +182,7 @@ class DaemonTest(unittest.TestCase):
     def test_start_line_names_sku_and_profile_file(self):
         log = io.StringIO()
         d = self.start(stream=log)
-        self.assertIn("device 'Surface Book 3', SKU 'Surface_Book_3_1899', profile surface-book-3-15.toml (untested), blob form",
+        self.assertIn("device 'Surface Book 3', SKU 'Surface_Book_3_1899', profile surface-book-3-15.toml (tested), blob form",
                       log.getvalue())
         d.stop()
 
