@@ -33,7 +33,7 @@ if [ "${1:-}" = "--remove" ]; then
     systemctl disable --now surface-powerd.service 2>/dev/null || true      # the daemon restores the firmware values
     rm -f "$DROPIN"
     rmdir "$(dirname "$DROPIN")" 2>/dev/null || true
-    SURFACE_POWER_BETA=1 sh "$CONTROL" --remove
+    SURFACE_POWER_BETA=1 sh "$CONTROL" --remove > /dev/null      # this script reports the removal
     unload || echo "the module could not be unloaded; a reboot does it" >&2
     for f in "$ROOT"/lib/modules/*/updates/$KO; do
         [ -e "$f" ] || continue

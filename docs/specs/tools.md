@@ -71,14 +71,16 @@ device's blob has `0B7B5350/201` (`python3 -m surface_power.tools.dgpu_output`; 
   enabled** (the module is loaded by hand; a daemon started at boot without it would control through the MSR copy). It refuses without a
   writable `surface_rapl_mmio` module, next to any other installation of the daemon, and where `/usr/lib/systemd/system-sleep` cannot be
   written. `--remove` removes only what it installed. Tests `tests/test_install_control_test.py` (fake root, every system tool replaced).
-  Run as root on no device yet; the units and the hook are the ones the SB3 runs.
+  Run as root on the SB3 15" as part of the beta installation (05.12.2026), not yet on a tester's device.
 - `scripts/install-beta.sh` (04.12.2026, plan L9): for `../beta.md`. On top of the control-test installation (which it calls): the module built
   for the running kernel in a temporary copy, signed where signatures are enforced (`tools/kit/signing.py`), installed under
   `/lib/modules/<release>/updates` with `options surface_rapl_mmio allow_write=1`; a drop-in of `surface-powerd.service` that loads it by name
   (`modprobe@`) and starts the daemon only if `allow_write` reads `Y` (`ExecCondition=`: otherwise the unit is skipped, firmware values;
   checked with transient user units, systemd 255); the unit enabled, thermald disabled until `--remove`. No DKMS. It refuses before any change
   next to tuned, another installation or another setup of the module, and without headers, build or signature. Tests
-  `tests/test_install_beta.py` (fake root). Run on no device yet.
+  `tests/test_install_beta.py` (fake root). Checked on the SB3 15" 05.12.2026: install, suspend, reboot, start without the module (skipped),
+  reinstall, removal, all passed; not run on another device, no real kernel update yet. The unit allows 3 starts in 10 minutes: every
+  installer and `scripts/thermal-action-test.py` call `systemctl reset-failed` before they restart it.
 
 ## Safety suite (plan B7, gate R6)
 `python3 -I scripts/safety-sim.py [--profile NAME ...] [--only open,loop,daemon] [--quick] [--jobs N] [--out FILE] [--fresh]

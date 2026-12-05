@@ -98,7 +98,7 @@ had the machine under load and on battery, and anything you noticed. Please look
 ## Heat requests (only when we ask, before the beta)
 The daemon may have to put a hot machine to sleep or power it off. This test shows that it really can on your device. For one stage, the
 temperature of the daemon's own hibernate request is lowered from 60 °C to 42 °C, which load reaches; everything else stays as installed.
-Stages 0 and 1 have run on a Surface Book 3 15" (stage 3 we run there before we ask you). Hibernation has not worked in a test on any
+Stages 0, 1 and 3 have passed on a Surface Book 3 15". Hibernation has not worked in a test on any
 device yet, so stage 1 may behave differently where it is set up.
 
 **Save your work and stay at the machine.** Do steps 1 to 3 first (module loaded, daemon in control). Then one stage at a time; each asks

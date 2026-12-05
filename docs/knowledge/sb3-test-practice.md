@@ -42,6 +42,12 @@ own checks. Every write test needs the maintainer's yes before each step, and `s
 - Scripts run in a transient unit with the daemon's sandbox must not lie in `/tmp` (`PrivateTmp` hides them).
 - The daemon's own MMIO check does not work under its units (B11); read the copies with `sudo python3 scripts/mmio-pl-read.py` or `surface-power-report`.
 
+- **The units allow 3 starts in 600 s** (`StartLimitBurst`). A further start or restart is refused with `start-limit-hit` and the daemon
+  stays stopped. Boot, starts skipped by `ExecCondition` and installer restarts count: on 05.12.2026 a stage of
+  `scripts/thermal-action-test.py` did not start after a boot, one skipped start and a reinstall [M]. `systemctl reset-failed <unit>`
+  clears the count, also for a unit that is running and not failed [M, systemd 255 user manager, throwaway unit]. A script that
+  restarts the daemon calls it first.
+
 ## GPU load and skin controller 4 (26.11.2026)
 - Load without sudo, with the NVIDIA GPU at 99 %: `ffmpeg -init_hw_device cuda=cu:0 -filter_hw_device cu -f lavfi -i testsrc2=size=1920x1080:rate=60 -vf "format=yuv420p,hwupload_cuda,bilateral_cuda=sigmaS=10:sigmaR=0.1:window_size=21,bilateral_cuda=sigmaS=10:sigmaR=0.1:window_size=21" -c:v hevc_nvenc -preset p7 -f null -`.
 - With the base at 32.6 °C, profile `balanced` on AC and no clock cap: base sensor `2E8B14C2/609` READY after 2.0 min (44.4 °C), ACTIVE after 2.1 min (45.1 °C), 52.2 °C after 7.2 min; display skin sensor 509 stayed at 35.6 - 37.2 °C [M].

@@ -51,7 +51,7 @@ updated in the same commit as every change of state, together with this section 
 | H Outputs to classify (`/71`, modem and arm64 throttle channels, Laptop Studio dGPU) | ⬜ classification open; sensor offset (H6): SAM firmware of 13 packages read on 27.11.2026, no handler on the Go 3, Laptop 5 and Pro 9, whole-kelvin steps on the Pro 10, Pro 11 Intel and Laptop 6 and 7 |
 | I Go 3 / Go 4 (ACPI EC) | 🔄 PL3 target settled 19.11.2026; PROCHOT release ⬜ |
 | J AMD, K Snapdragon | ⬜ 🙋 |
-| L Production: Python reference complete, then Rust or C, packages, release | 🔄 installer ✅; beta for permanent operation before the release (L9, [guide](docs/beta.md)): installer written 04.12.2026, run on no device, open for none; rest ⬜ |
+| L Production: Python reference complete, then Rust or C, packages, release | 🔄 installer ✅; beta for permanent operation before the release (L9, [guide](docs/beta.md)): installer checked on the Surface Book 3 05.12.2026, open for no device; rest ⬜ |
 
 **Goal:** a rollout on every Surface that uses SMF on Windows, working with Secure Boot and without setup beyond the normal
 linux-surface installation.

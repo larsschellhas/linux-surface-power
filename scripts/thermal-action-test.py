@@ -305,6 +305,8 @@ def setup(cfg: dict, base_args: list[str]) -> None:
         f.write(dropin(args))
     since = f"@{int(time.time())}"
     sh("systemctl", "daemon-reload")
+    # the unit allows 3 starts in 10 minutes: starts just before (a boot, an installer, an earlier stage) must not refuse this one
+    sh("systemctl", "reset-failed", UNIT, check=False)
     sh("systemctl", "restart", UNIT)
     for _ in range(30):
         log = sh("journalctl", "-u", UNIT, "--since", since, "-o", "cat", "--no-pager", check=False)

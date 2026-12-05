@@ -97,6 +97,8 @@ modprobe surface_aggregator_cdev                               # EC power data, 
 systemctl daemon-reload
 systemctl enable surface-power-sleep.service                   # does nothing while the daemon does not run
 [ "$gpu" = 1 ] || systemctl enable --now surface-gpu-clockd.socket
+# The unit allows 3 starts in 10 minutes: earlier ones (installing again, a boot) must not leave the daemon stopped.
+systemctl reset-failed surface-powerd.service 2>/dev/null || true
 systemctl restart surface-powerd.service || true               # the status below shows why a start failed
 sleep 5
 systemctl --no-pager --lines=15 status surface-powerd.service || true

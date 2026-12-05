@@ -44,6 +44,7 @@ echo surface_aggregator_cdev > "$MODLOAD"
 modprobe surface_aggregator_cdev
 systemctl daemon-reload
 systemctl enable surface-powerd-dryrun.service surface-power-sleep.service
+systemctl reset-failed surface-powerd-dryrun.service 2>/dev/null || true      # at most 3 starts in 10 minutes otherwise
 systemctl restart surface-powerd-dryrun.service
 sleep 5
 systemctl --no-pager --lines=8 status surface-powerd-dryrun.service || true

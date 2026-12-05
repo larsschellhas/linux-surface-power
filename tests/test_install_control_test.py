@@ -95,7 +95,11 @@ class InstallControlTest(unittest.TestCase):
                       self.read("etc/systemd/system/surface-gpu-clockd.service"))
         self.assertIn("systemctl enable --now surface-gpu-clockd.socket", self.called())
         self.assertIn("systemctl enable surface-power-sleep.service", self.called())
-        self.assertIn("systemctl restart surface-powerd.service", self.called())
+        calls = self.called()
+        self.assertIn("systemctl restart surface-powerd.service", calls)
+        # earlier starts must not refuse this one (start limit of the unit)
+        self.assertEqual(calls[calls.index("systemctl restart surface-powerd.service") - 1],
+                         "systemctl reset-failed surface-powerd.service")
         # Never at boot: the module is loaded by hand.
         self.assertFalse([c for c in self.called() if "enable" in c and "surface-powerd" in c])
 

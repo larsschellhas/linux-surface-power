@@ -181,6 +181,7 @@ class InstallBeta(unittest.TestCase):
         self.forget_calls()
         r = self.run_script("--remove")
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.count("removed"), 1, r.stdout)
         for rel in self.INSTALLED + ("lib/modules/0.0-older/updates/surface_rapl_mmio.ko",):
             self.assertFalse(self.exists(rel), rel)
         self.assertTrue(self.exists("var/lib/surface-power/series-20261204.csv"))
