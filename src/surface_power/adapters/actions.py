@@ -41,9 +41,20 @@ COMMANDS = {
 WHAT = {CRT: "power off (critical temperature)", HOT: "hibernate (hot)"}
 
 
+# The unit's notify socket and watchdog are the daemon's alone. systemd's own tools send `EXIT_STATUS=` to NOTIFY_SOCKET when they exit
+# (systemctl and busctl of systemd 255 [M, SB3, 05.12.2026]), which systemd logs as "Got notification message from PID …, but reception
+# only permitted for main PID" (NotifyAccess=main). So no child gets these variables.
+_NOT_FOR_CHILDREN = ("NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID")
+
+
+def child_env() -> dict[str, str]:
+    """The daemon's environment without its notify socket and watchdog, for every command it starts."""
+    return {k: v for k, v in os.environ.items() if k not in _NOT_FOR_CHILDREN}
+
+
 def _run(cmd: list[str]) -> bool:
     try:
-        return subprocess.run(cmd, check=False, timeout=TIMEOUT_S).returncode == 0
+        return subprocess.run(cmd, check=False, timeout=TIMEOUT_S, env=child_env()).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 

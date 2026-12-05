@@ -248,10 +248,12 @@ class KnownWriterTest(unittest.TestCase):
         import subprocess
         def run(cmd, **kw):
             self.assertEqual(cmd, ["systemctl", "show", "-P", "InactiveExitTimestampMonotonic", "surface-rapl.service"])
+            self.assertNotIn("NOTIFY_SOCKET", kw["env"])
             if exc:
                 raise exc
             return subprocess.CompletedProcess(cmd, 0, stdout, "")
-        with mock.patch.object(supervisor.subprocess, "run", run):
+        with mock.patch.object(supervisor.subprocess, "run", run), \
+                mock.patch.dict(supervisor.os.environ, {"NOTIFY_SOCKET": "/run/systemd/notify", "WATCHDOG_USEC": "30000000"}):
             return supervisor.unit_start_ms("surface-rapl.service")
 
     def test_started(self):

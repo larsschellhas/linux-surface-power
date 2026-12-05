@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 from .adapters import fan as fanmod
 from .adapters import msr
+from .adapters.actions import child_env
 from .adapters.inputs import SENSOR_HOLD_MS, SSAM_CDEV, CdevTransport
 from .loader.model import ChannelRef
 
@@ -449,7 +450,7 @@ def unit_start_ms(unit: str) -> int | None:
     systemd cannot be asked."""
     try:
         out = subprocess.run(["systemctl", "show", "-P", "InactiveExitTimestampMonotonic", unit], capture_output=True, text=True,
-                             timeout=5, check=False).stdout.strip()
+                             timeout=5, check=False, env=child_env()).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return None
     return int(out) // 1000 if out.isdigit() and int(out) > 0 else None

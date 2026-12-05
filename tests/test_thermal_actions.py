@@ -310,5 +310,24 @@ class FeedingTest(unittest.TestCase):
         self.assertEqual(feeding(process, graph.parsed.algorithms), {ChannelRef(TEMP, 509)})
 
 
+
+class ChildEnvTest(unittest.TestCase):
+    """systemctl and busctl send EXIT_STATUS= to NOTIFY_SOCKET when they exit [M, systemd 255]: no command gets the unit's
+    notify socket or watchdog."""
+
+    def test_commands_run_without_notify_socket_and_watchdog(self):
+        from unittest import mock
+        import subprocess
+        from surface_power.adapters import actions
+        seen = []
+        def run(cmd, **kw):
+            seen.append(kw["env"])
+            return subprocess.CompletedProcess(cmd, 0)
+        env = {"NOTIFY_SOCKET": "/run/systemd/notify", "WATCHDOG_USEC": "30000000", "WATCHDOG_PID": "1", "PATH": "/usr/bin"}
+        with mock.patch.object(actions.subprocess, "run", run), mock.patch.dict(actions.os.environ, env, clear=True):
+            self.assertTrue(actions._run(["systemctl", "suspend"]))
+        self.assertEqual(seen, [{"PATH": "/usr/bin"}])
+
+
 if __name__ == "__main__":
     unittest.main()

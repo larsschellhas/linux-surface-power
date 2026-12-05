@@ -1,6 +1,6 @@
 # Spec: supervisor
 
-Version 0.6, 04.12.2026 (0.6: section 5, the PL4 write of `surface-rapl.service` is logged but not counted (plan L8); the start line names SKU and profile file, `monitoring.md`; 0.5: section 4.2, an emergency only lowers limits; `yielded` stays `yielded`; a temperature emergency recovers on readings only; 0.4: section 4, held sensor values, `inputs.md` 7.1; 0.3: section 7, the restore before sleep is waited for, B16; 0.2: absent inputs, 2.5 and 4.1, work package B13). Implements FR-D1 – FR-D3, FR-S1 – FR-S7, FR-M4, NFR-5. Tests: AC-S1 – AC-S8. Markers as in `blob-format.md`.
+Version 0.7, 05.12.2026 (0.7: section 8, commands get no notify socket; 0.6: section 5, the PL4 write of `surface-rapl.service` is logged but not counted (plan L8); the start line names SKU and profile file, `monitoring.md`; 0.5: section 4.2, an emergency only lowers limits; `yielded` stays `yielded`; a temperature emergency recovers on readings only; 0.4: section 4, held sensor values, `inputs.md` 7.1; 0.3: section 7, the restore before sleep is waited for, B16; 0.2: absent inputs, 2.5 and 4.1, work package B13). Implements FR-D1 – FR-D3, FR-S1 – FR-S7, FR-M4, NFR-5. Tests: AC-S1 – AC-S8. Markers as in `blob-format.md`.
 It takes over the proven parts of the prototype service (`../research/06-prototype-and-related-work.md`).
 
 ## 1. States
@@ -263,6 +263,11 @@ The reference implementation uses only the Python standard library, so it does n
   that hangs while paused is no longer ended, and the firmware values are in force. After a failed restore the watchdog stays on (a
   warning is logged), so that a kill lets `surface-power-reset` try again. Not covered: a sleep without the hook (7, Fallback). Not yet seen on the device after such a sleep.
 - **Restart limits:** `Restart=on-failure` with `StartLimitBurst=3`, `StartLimitIntervalSec=600`. After that the unit stays failed and the device stays on firmware values. `OnFailure=thermald.service` is offered as an option in the unit, not set by default [D].
+- **Commands the daemon starts get no notify socket (05.12.2026):** `systemctl` and `busctl` of systemd 255 send `EXIT_STATUS=` to
+  `NOTIFY_SOCKET` when they exit [M, SB3, probe with an own socket]; under the unit (`NotifyAccess=main`) systemd dropped those and logged
+  "Got notification message from PID …, but reception only permitted for main PID" at each `systemctl show` of plan L8 and each command of
+  the thermal actions [M journal]. Every command now runs with the daemon's environment minus `NOTIFY_SOCKET`, `WATCHDOG_USEC` and
+  `WATCHDOG_PID` (`actions.child_env`).
 
 ## 9. Main loop
 Once per second:
