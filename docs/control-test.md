@@ -57,7 +57,8 @@ journalctl -fu surface-powerd
 The first lines must say `mode control` and `PL path mmio`. If they say `dry-run` or `PL path msr`, stop (step 5) and post the log.
 
 ## 4. Use the machine for about 30 minutes
-Some minutes idle, some under load, and **one suspend** of at least a minute. After the resume, with the daemon still running:
+Some minutes idle, some under load, and **one suspend** of at least a minute. A run that counts towards the beta needs at least 10 minutes
+under load and 10 minutes on battery ([beta](beta.md)). After the resume, with the daemon still running:
 ```bash
 sudo python3 -B scripts/mmio-pl-read.py | tee after-resume.txt
 ```
@@ -98,7 +99,9 @@ had the machine under load and on battery, and anything you noticed. Please look
 ## Heat requests (only when we ask, before the beta)
 The daemon may have to put a hot machine to sleep or power it off. This test shows that it really can on your device. For one stage, the
 temperature of the daemon's own hibernate request is lowered from 60 °C to 42 °C, which load reaches; everything else stays as installed.
-Stages 0, 1 and 3 have passed on a Surface Book 3 15". Hibernation has not worked in a test on any
+Stages 0 and 1 are asked of every device before the beta; stage 3 (power off) once per family of distribution, because what it shows
+depends on the distribution (logind, polkit, the service's sandbox) more than on the device. Passed so far: stages 0, 1 and 3 on a
+Surface Book 3 15" with Ubuntu 24.04, so the Ubuntu/Debian family needs no further stage 3. Hibernation has not worked in a test on any
 device yet, so stage 1 may behave differently where it is set up.
 
 **Save your work and stay at the machine.** Do steps 1 to 3 first (module loaded, daemon in control). Then one stage at a time; each asks

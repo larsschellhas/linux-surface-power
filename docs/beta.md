@@ -6,9 +6,14 @@ It is **not a release**: your device is not validated, and we want to hear what 
 ## Who
 Only devices **we have opened in their device issue**. Today none is open. Before we open a device:
 1. it is in the module's device table and the [control test](control-test.md) passed on it;
-2. one control run with load, on battery and with a suspend showed no safety problem;
-3. the [heat requests](control-test.md#heat-requests-only-when-we-ask-before-the-beta) were carried out on it;
-4. its profile passes our safety simulation ([results](research/17-safety-simulation-results.md)).
+2. **every input its configuration reads has a value on Linux**: from the kernel's drivers, or through the SSAM debug device
+   (`surface_aggregator_cdev`, part of the kernel; the installer loads it). Which inputs come through the debug device is noted in the
+   device issue. A device whose skin temperature sensors have no kernel node is not opened: the daemon reads them only from the kernel;
+3. one control run was evaluated without a safety problem, with at least **10 minutes under load, 10 minutes on battery and one suspend
+   of at least a minute**, sent as the journal and the time series (`/var/lib/surface-power/series-*.csv`);
+4. the [heat requests](control-test.md#heat-requests-only-when-we-ask-before-the-beta) stages 0 and 1 were carried out on the device, and
+   stage 3 once on the same family of distribution (passed so far: Ubuntu/Debian);
+5. its profile passes our safety simulation ([results](research/17-safety-simulation-results.md)).
 
 ## Please read first
 - **Experimental software that runs unattended.** The daemon can set limits **higher** than your firmware does. If the device gets too
