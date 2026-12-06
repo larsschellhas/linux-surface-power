@@ -58,7 +58,12 @@ The first lines must say `mode control` and `PL path mmio`. If they say `dry-run
 
 ## 4. Use the machine for about 30 minutes
 Some minutes idle, some under load, and **one suspend** of at least a minute. A run that counts towards the beta needs at least 10 minutes
-under load and 10 minutes on battery ([beta](beta.md)). After the resume, with the daemon still running:
+under load and 10 minutes on battery ([beta](beta.md)). For the load, without sudo:
+```bash
+python3 scripts/control-load.py
+```
+It loads the CPU for 10 minutes, and the NVIDIA GPU as well where your device's configuration limits it (Surface Book, Laptop Studio; it
+needs `ffmpeg` then). It stops by itself if the daemon leaves control or the CPU gets too hot, and saves `control-load-<time>.json`. After the resume, with the daemon still running:
 ```bash
 sudo python3 -B scripts/mmio-pl-read.py | tee after-resume.txt
 ```

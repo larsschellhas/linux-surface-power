@@ -1,6 +1,6 @@
 # Spec: tools
 
-Version 0.1, 14.11.2026. Implements FR-B9, FR-M6, FR-M7. Tests: AC-B2, AC-B3, AC-E9, AC-M2. Markers as in `blob-format.md`.
+Version 0.2, 06.12.2026 (0.2: load for the control run). Implements FR-B9, FR-M6, FR-M7. Tests: AC-B2, AC-B3, AC-E9, AC-M2. Markers as in `blob-format.md`.
 All tools run without root, except reading EC data for the report.
 
 ## 1. `surface-power-blob`
@@ -81,6 +81,17 @@ device's blob has `0B7B5350/201` (`python3 -m surface_power.tools.dgpu_output`; 
   `tests/test_install_beta.py` (fake root). Checked on the SB3 15" 05.12.2026: install, suspend, reboot, start without the module (skipped),
   reinstall, removal, all passed; not run on another device, no real kernel update yet. The unit allows 3 starts in 10 minutes: every
   installer and `scripts/thermal-action-test.py` call `systemctl reset-failed` before they restart it.
+
+## Load for the control run (plan L9 b, 06.12.2026)
+`scripts/control-load.py` (`tools/control_load.py`), without root, while the daemon is in `control`; refuses otherwise. 10 minutes by default,
+the minimum of `../beta.md`. CPU: the tester kit's load (`tools/kit/load.py`, one SHA-512 process per CPU). dGPU: only where the running
+daemon's blob writes `0B7B5350/201` (from its status file, as `dgpu_output` decides for the installers), as the ffmpeg CUDA + NVENC load of
+`knowledge/sb3-test-practice.md` on the NVIDIA GPU, ended by `-t` and by the parent's death signal. Where the GPU part is required but cannot
+run (no NVIDIA GPU, no ffmpeg, ffmpeg ends early), the CPU load goes on and the result says that the run does not count. Stops when the daemon
+leaves `control`, its status file is gone for 10 s, or the CPU package stays at 105 °C or more for 15 s. Writes `control-load-<time>.json`
+(times, parts, samples every 2 s: daemon state, highest skin sensor 5xx/6xx, CPU package, dGPU power and cap, AC). Tests
+`tests/test_control_load.py`. Tried on the SB3 15" 06.12.2026 for 18 s: GPU part ran (dGPU 50.4 W, cap 1410 MHz), daemon in control, nothing
+left running afterwards [M]; a full 10-minute run not yet.
 
 ## Safety suite (plan B7, gate R6)
 `python3 -I scripts/safety-sim.py [--profile NAME ...] [--only open,loop,daemon] [--quick] [--jobs N] [--out FILE] [--fresh]

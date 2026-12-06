@@ -10,7 +10,8 @@ Only devices **we have opened in their device issue**. Today none is open. Befor
    (`surface_aggregator_cdev`, part of the kernel; the installer loads it). Which inputs come through the debug device is noted in the
    device issue. A device whose skin temperature sensors have no kernel node is not opened: the daemon reads them only from the kernel;
 3. one control run was evaluated without a safety problem, with at least **10 minutes under load, 10 minutes on battery and one suspend
-   of at least a minute**, sent as the journal and the time series (`/var/lib/surface-power/series-*.csv`);
+   of at least a minute**, sent as the journal and the time series (`/var/lib/surface-power/series-*.csv`); the load comes from
+   `scripts/control-load.py` (CPU, and the dGPU where the configuration limits it), whose `control-load-*.json` goes with them;
 4. the [heat requests](control-test.md#heat-requests-only-when-we-ask-before-the-beta) stages 0 and 1 were carried out on the device, and
    stage 3 once on the same family of distribution (passed so far: Ubuntu/Debian);
 5. its profile passes our safety simulation ([results](research/17-safety-simulation-results.md)).
