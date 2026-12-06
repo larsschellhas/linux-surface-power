@@ -62,8 +62,9 @@ under load and 10 minutes on battery ([beta](beta.md)). For the load, without su
 ```bash
 python3 scripts/control-load.py
 ```
-It loads the CPU for 10 minutes, and the NVIDIA GPU as well where your device's configuration limits it (Surface Book, Laptop Studio; it
-needs `ffmpeg` then). It stops by itself if the daemon leaves control or the CPU gets too hot, and saves `control-load-<time>.json`. After the resume, with the daemon still running:
+It loads the CPU for 10 minutes, and the NVIDIA GPU as well where your device's configuration limits it (Surface Book, Laptop Studio).
+For the GPU part it needs `ffmpeg` with NVIDIA support; if that is missing, it starts nothing and tells you what to install. It stops by
+itself if the daemon leaves control or the CPU gets too hot, and saves `control-load-<time>.json`. After the resume, with the daemon still running:
 ```bash
 sudo python3 -B scripts/mmio-pl-read.py | tee after-resume.txt
 ```
@@ -106,7 +107,7 @@ The daemon may have to put a hot machine to sleep or power it off. This test sho
 temperature of the daemon's own hibernate request is lowered from 60 °C to 42 °C, which load reaches; everything else stays as installed.
 Stages 0 and 1 are asked of every device before the beta; stage 3 (power off) once per family of distribution, because what it shows
 depends on the distribution (logind, polkit, the service's sandbox) more than on the device. Passed so far: stages 0, 1 and 3 on a
-Surface Book 3 15" with Ubuntu 24.04, so the Ubuntu/Debian family needs no further stage 3. Hibernation has not worked in a test on any
+Surface Book 3 15" with Zorin OS 18 (based on Ubuntu 24.04), so the Ubuntu/Debian family needs no further stage 3. Hibernation has not worked in a test on any
 device yet, so stage 1 may behave differently where it is set up.
 
 **Save your work and stay at the machine.** Do steps 1 to 3 first (module loaded, daemon in control). Then one stage at a time; each asks

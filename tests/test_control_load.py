@@ -76,13 +76,50 @@ class ControlLoadTest(unittest.TestCase):
     def test_gpu_part_follows_the_blob(self):
         self.nvidia()
         self.assertEqual(cl.gpu_plan(status(dgpu=False), self.fs.root)["required"], False)
-        plan = cl.gpu_plan(status(dgpu=True), self.fs.root, which=lambda n: "/usr/bin/ffmpeg")
+        plan = cl.gpu_plan(status(dgpu=True), self.fs.root, which=lambda n: "/usr/bin/ffmpeg", lacks=lambda: [])
         self.assertEqual((plan["required"], plan["run"]), (True, True))
 
     def test_required_gpu_part_that_cannot_run_is_named(self):
         self.assertEqual(cl.gpu_plan(status(), self.fs.root)["reason"], "no NVIDIA GPU found (base detached?)")
         self.nvidia()
         self.assertEqual(cl.gpu_plan(status(), self.fs.root, which=lambda n: None)["reason"], "ffmpeg is not installed")
+        plan = cl.gpu_plan(status(), self.fs.root, which=lambda n: "/usr/bin/ffmpeg", lacks=lambda: ["hevc_nvenc"])
+        self.assertEqual((plan["run"], plan["reason"]), (False, "ffmpeg lacks hevc_nvenc"))
+
+    def test_ffmpeg_features_are_checked(self):
+        import subprocess
+        def run(cmd, **kw):
+            out = " V....D hevc_nvenc  NVIDIA NVENC\n" if cmd[-1] == "-encoders" else " ... hwupload_cuda V->V upload\n"
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+        self.assertEqual(cl.ffmpeg_lacks(run=run), ["bilateral_cuda"])
+        def fail(cmd, **kw):
+            raise FileNotFoundError
+        self.assertEqual(cl.ffmpeg_lacks(run=fail), ["hevc_nvenc", "hwupload_cuda", "bilateral_cuda"])
+
+    def test_install_hint_per_distribution(self):
+        for text, fam, cmd in (('ID=zorin\nID_LIKE="ubuntu debian"\n', "debian", "sudo apt install ffmpeg"),
+                               ('ID=bazzite\nID_LIKE="fedora"\n', "fedora", "sudo dnf install ffmpeg"),
+                               ("ID=cachyos\nID_LIKE=arch\n", "arch", "sudo pacman -S ffmpeg"),
+                               ("ID=nixos\n", "other", None)):
+            self.fs.write("etc/os-release", text)
+            self.assertEqual(cl.os_family(self.fs.root), fam)
+            h = cl.hint({"reason": "ffmpeg is not installed"}, self.fs.root)
+            self.assertIn(cmd or "Install ffmpeg from your distribution", h)
+            self.assertIn("start this test again", h)
+        self.assertIn("Attach the base", cl.hint({"reason": "no NVIDIA GPU found (base detached?)"}, self.fs.root))
+
+    def test_refuses_with_a_hint_when_the_required_gpu_part_cannot_run(self):
+        import contextlib
+        import io
+        from unittest import mock
+        self.put(status())                                              # the blob limits the dGPU, no NVIDIA GPU here
+        self.fs.write("etc/os-release", 'ID=ubuntu\nID_LIKE=debian\n')
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(cl.kitload, "Load", side_effect=AssertionError("no load may start")):
+            self.assertEqual(cl.main(["--root", self.fs.root]), 3)
+        self.assertIn("no NVIDIA GPU found", err.getvalue())
+        self.assertIn("Nothing was started", err.getvalue())
 
     # --- the run ---
     def test_ten_minutes_count_and_samples_are_kept(self):

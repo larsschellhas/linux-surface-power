@@ -3,7 +3,9 @@
 The CPU load is the tester kit's (one SHA-512 process per CPU, no extra package). The device's blob decides whether a dGPU load runs too:
 only where the daemon's blob writes the dGPU limit `0B7B5350/201` (Surface Book, Laptop Studio), read from the running daemon's status
 file, as the installers decide on the clock helper (`dgpu_output`). The GPU load is the ffmpeg CUDA load of `knowledge/sb3-test-practice.md`
-on an NVIDIA GPU. Where it is required but cannot run, the run still goes on and the result says so: such a run does not count for the beta.
+on an NVIDIA GPU. Where it is required but cannot run (no NVIDIA GPU, no ffmpeg or one without CUDA and NVENC), the tool does not start:
+it names what is missing and how to install it on this distribution, and asks to start again (`--cpu-only` runs anyway; such a run does
+not count). If ffmpeg ends early during the run, the CPU load goes on, the result says so, and the same kind of hint follows.
 
 It needs no root. It stops the load when the daemon leaves `control` (emergency, yielded, paused for sleep, stopped), when its status file
 is gone for 10 s, or when the CPU package stays at 105 °C or more for 15 s (rule of `scripts/field-test.py`). The daemon's own emergency
@@ -117,7 +119,52 @@ class GpuLoad:
                 self.proc.kill()
 
 
-def gpu_plan(status: dict, root: str, which=shutil.which) -> dict:
+FFMPEG_NEEDS = {"-encoders": ("hevc_nvenc",), "-filters": ("hwupload_cuda", "bilateral_cuda")}
+
+
+def ffmpeg_lacks(run=subprocess.run) -> list[str]:
+    """What the installed ffmpeg lacks for the GPU load (an encoder or filter name each)."""
+    missing = []
+    for flag, names in FFMPEG_NEEDS.items():
+        try:
+            text = run(["ffmpeg", "-hide_banner", flag], capture_output=True, text=True, timeout=20).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            text = ""
+        missing += [n for n in names if f" {n} " not in text]
+    return missing
+
+
+def os_family(root: str) -> str:
+    ids = set()
+    for line in (_text(os.path.join(root, "etc/os-release")) or "").splitlines():
+        key, _, val = line.partition("=")
+        if key in ("ID", "ID_LIKE"):
+            ids.update(val.strip('"').split())
+    for fam in ("debian", "ubuntu", "fedora", "arch", "suse", "opensuse"):
+        if fam in ids:
+            return {"ubuntu": "debian", "opensuse": "suse"}.get(fam, fam)
+    return "other"
+
+
+INSTALL = {"debian": "sudo apt install ffmpeg", "fedora": "sudo dnf install ffmpeg", "arch": "sudo pacman -S ffmpeg",
+           "suse": "sudo zypper install ffmpeg"}
+
+
+def hint(info: dict, root: str) -> str:
+    """What the tester can do about a GPU part that cannot run."""
+    reason = info.get("reason") or ""
+    if reason.startswith("no NVIDIA GPU"):
+        return "Attach the base (Surface Book) and check that the NVIDIA driver is loaded, then start this test again."
+    if reason.startswith("ffmpeg ended"):
+        return ("Check that the NVIDIA driver works (after a driver update a reboot is needed), then start this test again. "
+                "The last ffmpeg message is in the result file.")
+    cmd = INSTALL.get(os_family(root))
+    how = f"Install it: {cmd}" if cmd else "Install ffmpeg from your distribution"
+    return (f"{how}. It needs NVIDIA support (CUDA filters and the NVENC encoder); if your distribution's ffmpeg lacks it, use a "
+            "full build. Then start this test again.")
+
+
+def gpu_plan(status: dict, root: str, which=shutil.which, lacks=ffmpeg_lacks) -> dict:
     """Whether the GPU part is required and whether it can run."""
     required = needs_gpu(status)
     if not required:
@@ -126,6 +173,9 @@ def gpu_plan(status: dict, root: str, which=shutil.which) -> dict:
         return {"required": True, "run": False, "reason": "no NVIDIA GPU found (base detached?)"}
     if which("ffmpeg") is None:
         return {"required": True, "run": False, "reason": "ffmpeg is not installed"}
+    missing = lacks()
+    if missing:
+        return {"required": True, "run": False, "reason": "ffmpeg lacks " + ", ".join(missing)}
     return {"required": True, "run": True, "reason": None}
 
 
@@ -190,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--minutes", type=float, default=10.0, help="length of the load (default 10, the minimum for the beta)")
     ap.add_argument("--cpus", type=int, help="CPU load processes (default: one per CPU)")
+    ap.add_argument("--cpu-only", action="store_true", help="run without the required GPU part (the run does not count for the beta)")
     ap.add_argument("--root", default="/", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     st = read_status(args.root)
@@ -200,10 +251,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"The daemon is in '{st.get('state')}', not in control. This load is for the control run.", file=sys.stderr)
         return 2
     info = gpu_plan(st, args.root)
+    if info["required"] and not info["run"]:
+        print(f"This device's configuration limits the dGPU, so the test needs a GPU load too, but: {info['reason']}.", file=sys.stderr)
+        print(hint(info, args.root), file=sys.stderr)
+        if not args.cpu_only:
+            print("Nothing was started. (--cpu-only runs the CPU part alone; such a run does not count for the beta.)", file=sys.stderr)
+            return 3
     print(f"CPU load: {kitload.LOAD_NAME}, {args.cpus or os.cpu_count()} process(es), {args.minutes:g} min.")
     print("GPU load: " + ("ffmpeg on the NVIDIA GPU." if info["run"] else
                           f"not needed ({info['reason']})." if not info["required"] else
-                          f"REQUIRED by this device's blob but not possible: {info['reason']}. This run will not count for the beta."))
+                          "left out (--cpu-only). This run will not count for the beta."))
     print("Leave the machine plugged in or on battery as you like, but do not suspend it during the load. Ctrl-C stops it.")
     res = run(args.root, args.minutes * 60, args.cpus, kitload.Load(), GpuLoad(), info)
     name = f"control-load-{dt.datetime.now():%Y%m%d-%H%M%S}.json"
@@ -212,6 +269,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Saved {name}: loaded {res['loaded_s'] / 60:.1f} min, "
           + ("counts for the beta." if res["counts_for_beta"] else "does NOT count for the beta"
              + (f" ({res['aborted']})" if res["aborted"] else "") + "."))
+    if res["gpu"].get("ended_early"):
+        print(hint({"reason": "ffmpeg ended"}, args.root))
     print("Please post this file together with the journal and the time series (docs/control-test.md, step 6).")
     return 0
 

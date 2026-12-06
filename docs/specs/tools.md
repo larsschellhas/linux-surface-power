@@ -87,11 +87,14 @@ device's blob has `0B7B5350/201` (`python3 -m surface_power.tools.dgpu_output`; 
 the minimum of `../beta.md`. CPU: the tester kit's load (`tools/kit/load.py`, one SHA-512 process per CPU). dGPU: only where the running
 daemon's blob writes `0B7B5350/201` (from its status file, as `dgpu_output` decides for the installers), as the ffmpeg CUDA + NVENC load of
 `knowledge/sb3-test-practice.md` on the NVIDIA GPU, ended by `-t` and by the parent's death signal. Where the GPU part is required but cannot
-run (no NVIDIA GPU, no ffmpeg, ffmpeg ends early), the CPU load goes on and the result says that the run does not count. Stops when the daemon
+run (no NVIDIA GPU, no ffmpeg, or an ffmpeg without `hevc_nvenc`, `hwupload_cuda` and `bilateral_cuda`), nothing starts: it names what is
+missing, the install command of the distribution family (`/etc/os-release`: Debian/Ubuntu, Fedora, Arch, SUSE) and asks to start again
+(exit 3; `--cpu-only` runs anyway, and the run does not count; maintainer, 06.12.2026). If ffmpeg ends early during the run, the CPU load
+goes on, the result says the run does not count, and a hint follows. Stops when the daemon
 leaves `control`, its status file is gone for 10 s, or the CPU package stays at 105 °C or more for 15 s. Writes `control-load-<time>.json`
 (times, parts, samples every 2 s: daemon state, highest skin sensor 5xx/6xx, CPU package, dGPU power and cap, AC). Tests
 `tests/test_control_load.py`. Tried on the SB3 15" 06.12.2026 for 18 s: GPU part ran (dGPU 50.4 W, cap 1410 MHz), daemon in control, nothing
-left running afterwards [M]; a full 10-minute run not yet.
+left running afterwards [M]; with ffmpeg hidden from `PATH` it refused with the `apt` hint and started nothing [M]; a full 10-minute run not yet.
 
 ## Safety suite (plan B7, gate R6)
 `python3 -I scripts/safety-sim.py [--profile NAME ...] [--only open,loop,daemon] [--quick] [--jobs N] [--out FILE] [--fresh]
