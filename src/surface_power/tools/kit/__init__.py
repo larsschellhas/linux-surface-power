@@ -1,7 +1,7 @@
 """The tester kit's parts (spec docs/specs/tester-kit.md). `tools/check.py` runs them in order.
 
 Stages: S0 preflight, S1 snapshot, S2 observe under load, S3 module read only, S4 module with write permission and no write,
-S5 first write (only downwards). Every part works below a `root` directory, so that the tests run it on a fake sysfs.
+S5 first write (PL1, PL2 and the PL1 window, only downwards). Every part works below a `root` directory, so that the tests run it on a fake sysfs.
 """
 import os
 

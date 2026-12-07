@@ -105,7 +105,11 @@ class FullChain(KitRun):
         d = c.result.stages["S5"]["details"]
         self.assertEqual(c.result.data["load"]["limits_switched_on"], {"MSR PL1": 30.0, "platform PL1": 25.0})
         self.assertEqual(d["target_w"], 8)
-        self.assertEqual([w["file"] for w in d["writes"]], ["constraint_0_power_limit_uw", "enabled"])
+        # PL1, then PL2 (down to the lowest PL1: 25 W) and the window (8 s), all before the copy is switched on
+        self.assertEqual([w["file"] for w in d["writes"]], ["constraint_0_power_limit_uw", "constraint_1_power_limit_uw",
+                                                            "constraint_0_time_window_us", "enabled"])
+        self.assertEqual((d["pl2_w"], d["window_us"], d["not_written"]), (25, 7_995_392, []))
+        self.assertIn("also written: PL2 25 W, window 7.99539 s", c.result.stages["S5"]["summary"])
         self.assertEqual(d["register_after"], d["register_before"])
         self.assertAlmostEqual(d["plateau_limited"]["mean_w"], 8)
 
@@ -159,7 +163,9 @@ class EnabledCopy(KitRun):
             c, _, _ = self.go()
         self.assertEqual(self.statuses(c)["S5"], "passed", c.out.getvalue())
         d = c.result.stages["S5"]["details"]
-        self.assertEqual((d["target_w"], [w["file"] for w in d["writes"]]), (23, ["constraint_0_power_limit_uw"]))
+        self.assertEqual((d["target_w"], [w["file"] for w in d["writes"]]),
+                         (23, ["constraint_0_power_limit_uw", "constraint_1_power_limit_uw", "constraint_0_time_window_us"]))
+        self.assertEqual((d["pl2_w"], d["window_us"]), (28, 7_995_392))           # the lowest PL1 of both copies; 35 W before
         loads = [cmd[2:] for cmd in self.m.commands if cmd[0] == "insmod"]
         self.assertEqual(loads, [["allow_write=0"], ["allow_write=1"], ["allow_write=1"]])    # in the table since 28.11.2026
         self.assertIn("passed on 1 machine of this model (issue #3)", c.out.getvalue())
@@ -234,6 +240,20 @@ class Chain(KitRun):
         self.assert_everything_undone(c)
         self.assertIn("S5", c.markers.locks())
         self.assertNotIn("S4", c.markers.locks())
+
+    def a_later_write_touching_other_bits(self, name):
+        self.m.write_touches, self.m.write_touches_only = 1 << 3, name                 # a bit of the PL1 field
+        c, _, _ = self.go()
+        self.assertEqual(self.statuses(c)["S5"], "failed")
+        self.assertIn(f"writing {name} changed other bits", c.result.stages["S5"]["summary"])
+        self.assertEqual(self.m.reg(), FIRMWARE_OFF)
+        self.assert_everything_undone(c)
+
+    def test_a_pl2_write_that_touches_other_bits_stops_and_restores(self):
+        self.a_later_write_touching_other_bits("constraint_1_power_limit_uw")
+
+    def test_a_window_write_that_touches_other_bits_stops_and_restores(self):
+        self.a_later_write_touching_other_bits("constraint_0_time_window_us")
 
     def test_a_write_without_effect_is_not_passed_and_not_locked(self):
         self.m.write_has_no_effect = True

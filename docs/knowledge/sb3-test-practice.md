@@ -13,6 +13,14 @@ own checks. Every write test needs the maintainer's yes before each step, and `s
 - **Choose limits below ~10 W** for tests without the daemon: the psys firmware limit holds the package at ~13–15 W anyway
   (`rapl-power-limits.md` 5).
 
+- **Check load and temperature before a kit run or a power measurement** (07.12.2026 [M]): the kit's first write needs a plateau of at least 11 W, and what
+  the package gets is the platform limit (25 W) minus the rest of the machine. On a hot machine (skin 45–47 °C, fan 8000 rpm) the plateau was 10.7 W and the
+  stage skipped itself; after cooling (skin 40 °C, load 1.3) it was 14.5 W. A dictation app (`open-whispr`, `whisper-server`) can hold about two cores for more
+  than an hour unnoticed; in the run it was active for, the "old plateau" check also failed (9.9 W) [H: because of it]. Start with the skin at 40 °C or below
+  and a load below 3.
+- **The Claude app's terminal pane blocks `SIGUSR1`** (`SigBlk 0x10200`) and its children inherit that [M, 07.12.2026]: a daemon or a test started there
+  never sees a resume signal sent with `SIGUSR1`. Units started by systemd are not affected.
+
 ## The module
 - Secure Boot is on with `module.sig_enforce` = Y (lockdown `none`): an unsigned module is refused. A copy signed with the machine's own DKMS key loads; no change of the
   MOK list or of Secure Boot is needed.

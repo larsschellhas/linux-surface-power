@@ -86,7 +86,7 @@ At load the module records the limit register (all 64 bits). At unload it first 
 2. Platform type of the device from its integration driver, and the MCHBAR constant of that type [C].
 3. Read-only load on the device: MCHBAR from config equals the constant; zone values equal the raw registers read through `/dev/mem` (script `scripts/mmio-pl-read.py`) [M, tester or maintainer].
 4. Firmware state of the copy reported (enabled, clamp and lock bits).
-5. For the first write test on a device: the effective limit measured against the written value, with the original value restored [M].
+5. For the first write test on a device: the effective limit measured against the written value, with the original value restored [M]; since 06.12.2026 the kit's stage S5 also writes PL2 and the PL1 window and reads each back (the effect is measured for PL1 only; for PL2 it is measured on the SB3, section 5.4).
 ### 6.2 Table status (28.11.2026)
 | Device | Type | 1 | 2 | 3 | 4 | 5 | State |
 |---|---|---|---|---|---|---|---|
@@ -188,7 +188,7 @@ Done on the SB3 24.11.2026: warm restart after a write (firmware value back); mo
 - Whether the upstream form bounds the values (5.6); in-tree form (9); the exact `Assisted-by` format in mainline (KM-10).
 - Autoload: the prototype has no alias; load it by hand (linux-surface form: section 9). Exception (04.12.2026, plan L9): the beta installation loads it by name at every start of the daemon.
 - Before the linux-surface patch (plan D13), to be closed and not only named:
-  - Pro 8: PL2 and the PL1 window have never been written (stage S5 of the kit writes PL1 only).
+  - Pro 8: PL2 and the PL1 window have never been written. Stage S5 of the kit writes them since 06.12.2026 (spec `tester-kit.md` 6.5); SB3, 07.12.2026 [M]: PL2 61 → 25 W and the window 28 s → 7.995 s were written through the kit, each changing only its field, and came back at the unload. The whole chain passed on the SB3 the same day; Pro 8 and Pro 10 follow.
   - Hibernation and S3 (5.7).
   - thermald (checked 05.12.2026, section 7): on the table devices it is expected to leave the zone alone. To confirm on a Pro 8 and a Pro 10 [H]: no INT3400
-    device in sysfs and no `thermal-conf.xml` that matches.
+    device in sysfs and no `thermal-conf.xml` that matches. The kit's report names both since 06.12.2026 (`tester-kit.md` 9.1, `software.thermal_framework`); on the SB3 it reports no INT3400 device, no driver, no data vault, no `/dev/acpi_thermal_rel` and in `/etc/thermald` only `thermal-cpu-cdev-order.xml` [M, 07.12.2026].

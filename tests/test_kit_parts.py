@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest import mock
 
-from fakemachine import FIRMWARE_OFF
+from fakemachine import ENABLED_28, FIRMWARE_OFF, window_field
 from fakesys import FakeSys, MCHBAR, RAPL_UNITS
 
 from surface_power.adapters import inputs as inp
@@ -278,6 +278,8 @@ class Registers(unittest.TestCase):
             r = module.Register.read(root, "icelake")[0].raw
             if name == "enabled":
                 r |= (3 << 15) | (3 << 47)
+            elif name == "constraint_0_time_window_us":
+                r = r & ~module.WINDOW_FIELD | window_field(value) << 17
             else:
                 shift = 0 if name.startswith("constraint_0") else 32
                 r = r & ~(0x7FFF << shift) | int(value / 1e6 * 8) << shift
@@ -287,8 +289,81 @@ class Registers(unittest.TestCase):
         before = module.Register.read(fs.root, "icelake")[0]
         with mock.patch.object(write, "_write_zone", write_zone):
             write.apply(fs.root, "icelake", 8, before, msr_copy, [])
-        self.assertEqual(order, [("constraint_1_power_limit_uw", 61_000_000), ("constraint_0_power_limit_uw", 8_000_000),
-                                 ("enabled", 1)])
+        # MSR PL1 30 W, MMIO PL1 25 W: PL2 goes to 25 W; it and the window are down before the copy is switched on
+        self.assertEqual(order, [("constraint_0_power_limit_uw", 8_000_000), ("constraint_1_power_limit_uw", 25_000_000),
+                                 ("constraint_0_time_window_us", 8_000_000), ("enabled", 1)])
+
+    def written(self, raw, msr_copy, watts=8):
+        fs = FakeSys()
+        self.addCleanup(fs.cleanup)
+        fs.add_mmio_register(raw)
+        order = []
+
+        def write_zone(root, name, value):
+            order.append((name, value))
+            r = module.Register.read(root, "icelake")[0].raw
+            if name == "enabled":
+                r |= (3 << 15) | (3 << 47)
+            elif name == "constraint_0_time_window_us":
+                r = r & ~module.WINDOW_FIELD | window_field(value) << 17
+            else:
+                shift = 0 if name.startswith("constraint_0") else 32
+                r = r & ~(0x7FFF << shift) | int(value / 1e6 * 8) << shift
+            fs.add_mmio_register(r)
+        before = module.Register.read(fs.root, "icelake")[0]
+        with mock.patch.object(write, "_write_zone", write_zone):
+            out = write.apply(fs.root, "icelake", watts, before, msr_copy, [])
+        return order, out
+
+    def test_pl2_is_only_written_down_and_never_above_the_other_copy(self):
+        from surface_power.adapters import rapl_copies
+        enabled = ENABLED_28                                                      # 28 W / 35 W, window 28 s, switched on
+        order, out = self.written(enabled, rapl_copies.Copy((64 * 8 << 32) | 35 * 8, 0.125), watts=23)
+        self.assertEqual((out["pl2_w"], out["not_written"]), (28, []))
+        self.assertEqual([n for n, _ in order], ["constraint_0_power_limit_uw", "constraint_1_power_limit_uw", "constraint_0_time_window_us"])
+        for lowest, cap, watts, current in ((28, 35, 23, 35), (28, 20, 23, 35), (28, 35, 23, 28), (50, 60, 8, 60), (9, 60, 8, 60)):
+            with self.subTest((lowest, cap, watts, current)):
+                value = write.pl2_target(lowest, cap, watts, current)
+                if value is not None:
+                    self.assertTrue(watts <= value <= min(lowest, cap) and value < current, value)
+        self.assertIsNone(write.pl2_target(28, 20, 23, 35))                       # the other copy's PL2 is below the PL1 target
+        self.assertIsNone(write.pl2_target(28, 35, 23, 28))                       # already as low as it would go
+
+    def test_a_short_window_and_a_pl2_that_cannot_go_lower_are_left_alone(self):
+        from surface_power.adapters import rapl_copies
+        short = ENABLED_28 & ~module.WINDOW_FIELD | window_field(8_000_000) << 17     # 8 s
+        low_pl2 = short & ~(0x7FFF << 32) | (28 * 8) << 32                           # PL2 already at the lowest PL1
+        order, out = self.written(low_pl2, rapl_copies.Copy((64 * 8 << 32) | 35 * 8, 0.125), watts=23)
+        self.assertEqual([n for n, _ in order], ["constraint_0_power_limit_uw"])
+        self.assertEqual((out["pl2_w"], out["window_us"], len(out["not_written"])), (None, None, 2))
+
+
+class ThermalFramework(unittest.TestCase):
+    """What the report says about the things that decide whether thermald can touch the MMIO zone (spec kernel-mmio-rapl.md 7)."""
+
+    def setUp(self):
+        self.fs = FakeSys()
+        self.addCleanup(self.fs.cleanup)
+
+    def test_a_machine_without_the_int3400_family_says_so(self):
+        self.fs.write("sys/bus/acpi/devices/INT33A1:00/status", "15")
+        self.fs.write("sys/bus/acpi/devices/INTC1025:00/status", "15")                # not in the family
+        out = system.thermal_framework(self.fs.root)
+        self.assertEqual((out["int3400_devices"], out["int3400_driver_bound"], out["data_vault"], out["acpi_thermal_rel"]),
+                         ([], [], False, False))
+        self.assertEqual(out["thermald_files"], {"etc/thermald": [], "run/thermald": []})
+
+    def test_a_machine_with_it_names_the_device_the_driver_and_the_files(self):
+        self.fs.write("sys/bus/acpi/devices/INTC1042:00/status", "15")
+        self.fs.write("sys/bus/platform/drivers/int3400 thermal/INTC1042:00/x", "")
+        self.fs.write("sys/bus/platform/devices/INTC1042:00/data_vault", "x")
+        self.fs.write("dev/acpi_thermal_rel", "")
+        self.fs.write("etc/thermald/thermal-conf.xml", "<secret/>")
+        out = system.thermal_framework(self.fs.root)
+        self.assertEqual((out["int3400_devices"], out["int3400_driver_bound"], out["data_vault"], out["acpi_thermal_rel"]),
+                         (["INTC1042:00"], ["INTC1042:00"], True, True))
+        self.assertEqual(out["thermald_files"]["etc/thermald"], ["thermal-conf.xml"])
+        self.assertNotIn("secret", json.dumps(out))                                    # names only, never the content
 
 
 class KernelLines(unittest.TestCase):

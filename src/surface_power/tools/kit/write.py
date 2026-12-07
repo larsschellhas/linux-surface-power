@@ -1,8 +1,10 @@
 """S5: the first write, only downwards (spec tester-kit.md 6.5; kernel-mmio-rapl.md 6.1 item 5).
 
 The MMIO PL1 is set below both copies' PL1 and below the plateau measured in S2, so that its effect shows and, whichever copy
-is in force, no more power is allowed than before. After every single write the register is read: only the intended bits may
-have changed. The module restores the register at its unload; that is checked, and so is that the old plateau comes back.
+is in force, no more power is allowed than before. The same stage lowers the MMIO PL2 (to the lowest PL1 of both copies) and
+shortens the PL1 window, so that the three fields Windows writes are each written once. After every single write the register
+is read: only the intended bits may have changed. The module restores the register at its unload; that is checked, and so is
+that the old plateau comes back.
 """
 import math
 import os
@@ -13,6 +15,8 @@ from . import ZONE, load, module
 MARGIN_W, GAP_W, FLOOR_W = 5, 3, 8     # target = min(both PL1, plateau) - margin; at least this far below both [D]; 8 W ran on the SB3 [M]
 TOLERANCE_W = 1.5                      # the new plateau against the target [H, to be set after the SB3 run; SB3: 9.98 W at 10 W]
 LOAD_S, LOAD_LAST_S, BACK_S = 90, 30, 60
+WINDOW_TEST_US = 8_000_000             # shorter than the 28 s of every firmware copy read so far [M, research/15 4]; a shorter window allows
+WINDOW_MARGIN = 1.1                    # less burst energy, never more [D]; written only if the current window is this much longer
 PHASES = (("limited", LOAD_S, True),)
 BACK_PHASES = (("pause", 20, False), ("restored", BACK_S, True))
 
@@ -25,6 +29,13 @@ def target(msr_pl1_w: float, mmio_pl1_w: float, plateau_w: float) -> tuple[int |
         return None, (f"no room for a test: the lowest PL1 is {lowest:g} W and the load settled at {plateau_w:g} W, but nothing below "
                       f"{FLOOR_W} W is written and the effect needs {GAP_W} W of distance")
     return watts, None
+
+
+def pl2_target(lowest_pl1_w: float, cap_w: float, watts: int, current_w: float) -> int | None:
+    """Watts for the MMIO PL2: the lowest PL1 of both copies, rounded down, never above `cap_w` (what the other copy allows)
+    and never below the PL1 target. None if that is not lower than the PL2 now in the register: then there is nothing to write down."""
+    value = math.floor(min(lowest_pl1_w, cap_w))
+    return value if value >= watts and value < current_w - 0.01 else None
 
 
 def _msr_copy(root: str) -> tuple[int | None, rapl_copies.Copy | None]:
@@ -59,20 +70,38 @@ def _step(root: str, platform: str, steps: list, name: str, value: int, allowed:
     return after
 
 
-def apply(root: str, platform: str, watts: int, before: module.Register, msr_copy: rapl_copies.Copy, steps: list) -> None:
-    """Bring the MMIO PL1 to `watts` and make it count. Never raises a limit that is in force."""
+def apply(root: str, platform: str, watts: int, before: module.Register, msr_copy: rapl_copies.Copy, steps: list) -> dict:
+    """Bring the MMIO PL1 to `watts` and make it count; lower PL2 and shorten the PL1 window. Never raises a limit that is in force.
+
+    Order: PL1, PL2, window, then (a disabled copy) enable. Switching a copy on switches its PL2 on too, so PL2 is down before that.
+    Returns what was written beyond PL1: {"pl2_w", "window_us", "not_written"}."""
     enabled = before.copy.pl1[1]
-    if not enabled and before.copy.pl2[0] > msr_copy.pl2[0]:
-        # switching the copy on switches its PL2 on too: first bring it down to what the MSR copy allows
-        _step(root, platform, steps, "constraint_1_power_limit_uw", math.floor(msr_copy.pl2[0]) * 1_000_000, module.PL2_FIELD)
+    cap = before.copy.pl2[0] if enabled else min(before.copy.pl2[0], msr_copy.pl2[0])
+    out: dict = {"pl2_w": None, "window_us": None, "not_written": []}
     reg = _step(root, platform, steps, "constraint_0_power_limit_uw", watts * 1_000_000, module.PL1_FIELD)
+    pl2_w = pl2_target(min(msr_copy.pl1[0], before.copy.pl1[0]), cap, watts, before.copy.pl2[0])
+    if pl2_w is None:
+        out["not_written"].append(f"PL2: no value below the {before.copy.pl2[0]:g} W it has that is at least {watts} W")
+    else:
+        reg = _step(root, platform, steps, "constraint_1_power_limit_uw", pl2_w * 1_000_000, module.PL2_FIELD)
+        if abs(reg.copy.pl2[0] - pl2_w) > 0.2:
+            raise _Stop(f"after the write PL2 reads {reg.copy.pl2[0]:g} W, not {pl2_w} W")
+        out["pl2_w"] = pl2_w
+    if before.window_us() <= WINDOW_TEST_US * WINDOW_MARGIN:
+        out["not_written"].append(f"window: it is {before.window_us() / 1e6:g} s, not clearly longer than {WINDOW_TEST_US / 1e6:g} s")
+    else:
+        reg = _step(root, platform, steps, "constraint_0_time_window_us", WINDOW_TEST_US, module.WINDOW_FIELD)
+        # the kernel rounds a window down to its own steps: 8 s reads back as 0.9994 of it [M, SB3]
+        if not 0.98 * WINDOW_TEST_US <= reg.window_us() <= WINDOW_TEST_US:
+            raise _Stop(f"after the write the window reads {reg.window_us()} us, not about {WINDOW_TEST_US} us")
+        out["window_us"] = reg.window_us()
     if not enabled:
         reg = _step(root, platform, steps, "enabled", 1, module.ENABLE_BITS)
     if abs(reg.copy.pl1[0] - watts) > 0.2 or not reg.copy.pl1[1]:
         raise _Stop(f"after the writes PL1 reads {reg.copy.pl1[0]:g} W ({'on' if reg.copy.pl1[1] else 'off'}), not {watts} W switched on")
-    allowed_pl2 = before.copy.pl2[0] if enabled else min(before.copy.pl2[0], msr_copy.pl2[0])
-    if reg.copy.pl2[0] > allowed_pl2 + 0.01:
-        raise _Stop(f"PL2 reads {reg.copy.pl2[0]:g} W, above {allowed_pl2:g} W")
+    if reg.copy.pl2[0] > cap + 0.01:
+        raise _Stop(f"PL2 reads {reg.copy.pl2[0]:g} W, above {cap:g} W")
+    return out
 
 
 def test(root: str, undo, ko: str, platform: str, sku: str, s2_plateau: dict, sampler, make_load, skin_refs=(),
@@ -105,7 +134,7 @@ def test(root: str, undo, ko: str, platform: str, sku: str, s2_plateau: dict, sa
         if loaded_reg is None or loaded_reg.raw != before.raw:
             raise _Stop("the register changed at the load" if loaded_reg else f"the register could not be read ({why})")
         say(f"Writing {watts} W to the MMIO PL1 (lower than what is allowed now) ...")
-        apply(root, platform, watts, before, msr_copy, details["writes"])
+        details.update(apply(root, platform, watts, before, msr_copy, details["writes"]))
         problems += health.problems()
         if not problems:
             say(f"Load for {LOAD_S} s at {watts} W ...")
@@ -118,6 +147,8 @@ def test(root: str, undo, ko: str, platform: str, sku: str, s2_plateau: dict, sa
             details["register_under_load"] = None if reg is None else f"{reg.raw:#018x}"
             if reg is not None and abs(reg.copy.pl1[0] - watts) > 0.2:
                 remarks.append(f"during the load the MMIO PL1 changed to {reg.copy.pl1[0]:g} W: something else writes it")
+            elif reg is not None and details.get("pl2_w") is not None and abs(reg.copy.pl2[0] - details["pl2_w"]) > 0.2:
+                remarks.append(f"during the load the MMIO PL2 changed to {reg.copy.pl2[0]:g} W: something else writes it")
             if msr.read(root, rapl_copies.MSR_PL) != msr_raw:
                 remarks.append("the MSR copy changed during the test: something else writes it")
     except _Stop as e:
@@ -168,6 +199,9 @@ def test(root: str, undo, ko: str, platform: str, sku: str, s2_plateau: dict, sa
         return {"status": "not-passed", "details": details,
                 "summary": f"{watts} W held the package at {measured} W and the register is restored, but the old plateau did not come back "
                            f"({'not measured' if back is None else str(back['mean_w']) + ' W'})."}
+    also = [f"PL2 {details['pl2_w']} W" if details.get("pl2_w") is not None else None,
+            f"window {details['window_us'] / 1e6:g} s" if details.get("window_us") is not None else None]
+    also = f" (also written: {', '.join(a for a in also if a)})" if any(also) else ""
     return {"status": "passed", "details": details,
-            "summary": f"with the MMIO PL1 at {watts} W the package settled at {measured} W (before: {s2_plateau['mean_w']} W); after the "
-                       f"unload the register is bit-identical and the package draws {back['mean_w']} W again."}
+            "summary": f"with the MMIO PL1 at {watts} W{also} the package settled at {measured} W (before: {s2_plateau['mean_w']} W); after "
+                       f"the unload the register is bit-identical and the package draws {back['mean_w']} W again."}

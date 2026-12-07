@@ -2,7 +2,7 @@
 
 Run as root from a checkout: `sudo ./scripts/surface-power-check`. Everything is asked first, after a disclaimer; then the stages
 run by themselves, each one unlocked by the one before: S1 snapshot, S2 observe under load, S3 the module read only, S4 the
-module with write permission and no write, S5 a first write that only lowers a limit. Whatever it changes is undone, also when
+module with write permission and no write, S5 a first write that only lowers limits. Whatever it changes is undone, also when
 the kit is killed. The result is one text file; with `gh` the tester can put it into the device's issue, else the script prints
 the links. The kit installs nothing and sends nothing on its own.
 """
@@ -279,7 +279,9 @@ class Check:
             self.result.stage("S5", "skipped", "it needs the load test (S2).")
         else:
             agreed["write"] = self.consent.ask("write", [self.known("S5"), "It runs only if S2, S3 and S4 passed just before. It "
-                                                         "writes a value below your current limits and checks that the old one is back."])
+                                                         "writes three values, each below what is in force now (the long and the short "
+                                                         "power limit and the time window of the long one), and checks that the "
+                                                         "registers are back as they were."])
             if not agreed["write"]:
                 self.result.stage("S5", "skipped", "the tester said no.")
         return agreed

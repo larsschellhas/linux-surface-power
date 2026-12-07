@@ -1,6 +1,6 @@
 # Spec: tester kit (one command for a device check)
 
-Version 0.5, 27.11.2026 (0.5: build steps K1–K6 implemented; where the build differs from the design of 0.4, the text below says what is built).
+Version 0.6, 06.12.2026 (0.6: S5 also writes PL2 and the PL1 window, the report names the thermal framework, 6.5, 9.1, 11; 0.5: build steps K1–K6 implemented; where the build differs from the design of 0.4, the text below says what is built).
 **State:** implemented and tested on a simulated machine (`tests/test_kit_run.py`, `test_kit_parts.py`, `test_check_eval.py`, `test_module_guard.py`).
 On the Surface Book 3 without root: the module builds against 7.3.6-1-surface, the replay of `check-eval.py` equals the running daemon's six computed
 limits, and the kit's start up to its last question behaves as described [M, 27.11.2026]. **With root on the Surface Book 3, 27.11.2026 [M]:**
@@ -117,7 +117,7 @@ is always `insmod` and the kernel's log line.
 | S2 observe under load | idle 60 s, CPU load 150 s (one SHA-512 process per CPU), cool-down 60 s [numbers H, to be calibrated]; the daemon's dry-run runs at the same time; samples at 1 Hz | heats the machine | ~5 min | which limit is in force (DV-8), computed against measured (step 11), controllers and sensors under load (R7), daemon CPU and memory (B8), foreign writers |
 | S3 module read only | `allow_write=0`: zone against register (PL1, PL2, enable, window), energy counter runs, unload bit-identical | loads a kernel module | 1–2 min | module table item 3, KM-A1, KM-A6 |
 | S4 write permission, no write | `allow_write=1`, nothing written, unload bit-identical | module that may write | seconds | KM-A9 |
-| S5 first write | lowers the MMIO PL1 below the limit in force, repeats the load, measures, unloads (restores), repeats the check | writes a power limit | ~5 min | module table item 5, KM-A8 |
+| S5 first write | lowers the MMIO PL1 below the limit in force, and PL2 and the PL1 window with it, repeats the load, measures, unloads (restores), repeats the check | writes power limits and the window | ~5 min | module table item 5, KM-A8 |
 | later | suspend cycle (L8, D5); control run of the daemon (R7) | writes | – | designed after S5 has run on two devices |
 
 Device-specific extras (for example the fan 2 test of D7) can plug in as further stages with the same rules (none is built).
@@ -223,11 +223,15 @@ device, S3–S5 on every Intel device with a profile. Within one run:
   8 W; it must lie at least 3 W below both PL1 and below the plateau, else the stage is skipped [numbers D]. (Changed from the design's "lowest PL1
   minus 8 W": without a daemon the SB3 is held near 13 W by its platform limit, and a limit above that shows no effect.) Being below both copies, it
   allows no more power than before whichever copy is in force; "the lower enabled copy is in force" is still [H] as a general rule.
-- **Enabled copy:** one write (`constraint_0_power_limit_uw` of the MMIO zone).
-- **Disabled copy** (SB3): if the MMIO PL2 is above the MSR PL2, first the MMIO PL2 is lowered to it; then the PL1 target; then `enabled=1`. Skipped
-  if the MSR PL2 cannot serve as that bound.
-- **After every single write** the register is read: only the bits of that write may differ (PL1 field, PL2 field, or the four enable and clamp bits).
-  Then PL1 must read the target and be on, and PL2 must not be above what was allowed.
+- **Writes (changed 06.12.2026, plan D13):** in this order, each one only downwards. (1) The PL1 target (`constraint_0_power_limit_uw` of the MMIO zone).
+  (2) PL2 (`constraint_1_power_limit_uw`) to the lowest PL1 of both copies, rounded down, never above what the other copy's PL2 allows (on a disabled copy:
+  never above the MSR PL2, which bounds it once it is switched on) and never below the PL1 target; not written if that is not lower than the PL2 now.
+  (3) The PL1 window (`constraint_0_time_window_us`) to 8 s, if the window now is more than 10 % longer; a shorter window allows less burst energy, never
+  more [D]. (4) On a disabled copy (SB3) `enabled=1`, last, so that PL2 and the window are down before the copy counts. What was not written, and why,
+  is in the details (`not_written`). Before 06.12.2026 an enabled copy got one write (PL1) and PL2 and the window were never written by the kit.
+- **After every single write** the register is read: only the bits of that write may differ (PL1 field, PL2 field, the PL1 window field, or the four enable
+  and clamp bits). Then PL1 must read the target and be on, PL2 must read what was written, the window must read between 98 % and 100 % of 8 s (the
+  kernel rounds it down, 0.9994 on the SB3), and PL2 must not be above what was allowed.
 - Load for 90 s, plateau of the last 30 s. `rmmod` (the module restores the register it found at load [C, M SB3]), register bit-identical, then a
   short load again: the package must draw clearly more than the target.
 - **`passed`:** plateau within ±1.5 W of the target [H, to be set after the SB3 run], MSR copy unchanged, old behaviour back. **`failed`:** another bit
@@ -330,7 +334,7 @@ module in the linux-surface kernel (D5, gate R5).
 | Run | `run`: kit version, commit, local changes, commit time, time; `stages` with outcome and summary | step 1 |
 | Machine | `machine`: product, SKU, BIOS version and date, CPU model and count | steps 1–3, R2 |
 | System | `system`: kernel, kernel check, compiler, distribution, Secure Boot, lockdown, `sig_enforce`, signing case, 00:04.0, selected command-line options, uptime, suspends, taint | R5, signing |
-| Software | `software`: writers, units with state, thermald's option names; `paused` | L4, L8 |
+| Software | `software`: writers, units with state, thermald's option names; `thermal_framework` (since 06.12.2026): INT3400-family devices, whether the kernel's `int3400 thermal` driver is bound with a data vault, whether `/dev/acpi_thermal_rel` exists, the names (never the content) of the files in `/etc/thermald` and `/run/thermald`; `paused` | L4, L8, D13 |
 | Limits | `limits`: every powercap zone and constraint; MSR `0x17`, `0x606`, `0x610`, `0x601`, `0x611`, `0x614`, `0x615`, `0x65c` raw or the error; MCHBAR and its constant, raw MMIO limit and unit registers | steps 9, 10; DV-8 |
 | Changes | `watch` | writers, L8 |
 | Blob | `blob`: form, length, SHA-256, lines (no content); `daemon`: variant and the reasons against control | R1, step 7 |
@@ -365,7 +369,7 @@ the run and unloaded again, one issue per model.
 | K3 | undo stack with services, watchdog, watch | built; watchdog tested with a real shell and a killed process, not with systemd as root |
 | K4 | S2: load, samples, abort | built; run on the SB3: steady plateau at the platform limit, peak 25 W package [M]; whether the load reaches the limits of other devices is [H] |
 | K5 | S3, S4, unlock chain, markers, `kit-evidence.toml`, KM-A5 test | built; S3, S4 passed on the SB3 [M] |
-| K6 | S5 | built; passed on the SB3 (disabled copy) [M]; the enabled-copy path only in simulation |
+| K6 | S5 | built; passed on the SB3 (disabled copy) and, as PL1 only, on a Pro 8 and a Pro 10 (enabled copies) [M]. **Changed 06.12.2026** (PL2 and window). **Whole chain passed on the SB3 07.12.2026 10:01 [M]** (S5: all four writes, 8.92 W at 9 W, restore bit-identical, 14.32 W again); testers may get it (6.2) |
 | – | **SB3 run of the whole chain** (6.2, with killed kit and leftover marker) | passed 27.11.2026, steps A–G [M] (`kit-sb3-test/TESTPLAN.md` in the working folder) |
 | K7 | signing setup and removal (8) | built 27.11.2026; certificates tested with real `openssl`, `mokutil` simulated; **one complete cycle on the SB3 passed** 27.11.2026 (own key: enrol, module accepted, remove; 8); the other paths in simulation only |
 

@@ -18,6 +18,15 @@ ENABLED_28 = 0x0000811800DD80E0                                      # a Pro 10'
 HOLD_W = 13.5                                                        # what else holds the SB3 without the daemon
 
 
+def window_field(window_us: int) -> int:
+    """The way the kernel's RAPL core encodes a time window: units of 1/1024 s, exponent and quarter steps, rounded down
+    [C, intel_rapl_common]; 8 s gives 0x0d and 28 s gives 0x6e, as measured on the SB3."""
+    ticks = int(window_us * 1024 // 1_000_000)
+    y = ticks.bit_length() - 1
+    f = 4 * (ticks - (1 << y)) >> y
+    return (y & 0x1F) | (f & 3) << 5
+
+
 class FakeMachine:
     def __init__(self, register: int = FIRMWARE_OFF, services=("power-profiles-daemon", "surface-powerd"), hold_w: float | None = HOLD_W):
         self.fs = FakeSys()
@@ -45,7 +54,8 @@ class FakeMachine:
         # knobs for the failure cases
         self.unload_leaves = None            # register value an unload leaves behind instead of restoring
         self.insmod_error = None
-        self.write_touches = 0               # extra bits every zone write flips
+        self.write_touches = 0               # extra bits every zone write flips ...
+        self.write_touches_only = None       # ... or only the writes to this zone file
         self.write_has_no_effect = False
         self.on_load_run = None              # called at the start of every load run
         self.real_sampler = False            # take the sensor readings of a load run from the kit's real sampler
@@ -80,11 +90,14 @@ class FakeMachine:
         if name == "enabled":
             bits = (3 << 15) | (3 << 47)
             raw = raw | bits if value else raw & ~bits
+        elif name == "constraint_0_time_window_us":
+            raw = raw & ~(0x7F << 17) | window_field(value) << 17
         else:
             field = int(value / 1e6 * 8)
             shift = 0 if name.startswith("constraint_0") else 32
             raw = raw & ~(0x7FFF << shift) | field << shift
-        self.set_reg(raw ^ self.write_touches)
+        touches = self.write_touches if self.write_touches_only in (None, name) else 0
+        self.set_reg(raw ^ touches)
         self._zone_from_register()
 
     # --- commands ---

@@ -12,7 +12,7 @@ DISCLAIMER = (
     "expect anything to go wrong. We cannot guarantee it, and many models have never run these tests.",
     "What can happen: the machine may freeze or restart, and unsaved work is lost. Under load it gets warm and the fan may get "
     "loud. The later steps load a kernel module that is not part of your kernel (the kernel stays marked \"tainted\" until the "
-    "next boot), and the last one writes a power limit.",
+    "next boot), and the last one writes power limits.",
     "You run this on your own device at your own risk, and you are responsible for it. The software comes without any warranty "
     "(see the licence files). Save your work, close other programs and connect the charger.")
 
@@ -23,7 +23,8 @@ COLLECTED = (
     ("Your system", "Linux distribution and kernel, Secure Boot, lockdown and module signing, a few kernel options about power, how "
                     "long it has been running and how often it slept, date, time and time zone, the version of this checkout"),
     ("Power software", "whether thermald, tuned, TLP, power-profiles-daemon and this project's daemon run (thermald with the "
-                       "names of its options), and what the check pauses"),
+                       "names of its options and of its configuration files), which Intel thermal-framework devices (INT3400) the "
+                       "kernel has, and what the check pauses"),
     ("Power and heat", "the power limits and every change to them during the run, temperatures, fan speeds, battery and charger "
                        "values from the Surface's controller, the list of the controller's internal devices and the kernel's name "
                        "for the Surface's hub, and the check's questions to the controller with its raw answers"),
@@ -60,7 +61,7 @@ QUESTIONS = {
     "read": "May the check collect this? (about 1 minute; 3 without the load test)",
     "load": "Run the load test (about 5 minutes; the machine gets warm, the fan may get loud)?",
     "module": "Run the kernel module tests (loads a module that is not part of your kernel)?",
-    "write": "Run the first write test (lowers the MMIO power limit for a few minutes)?",
+    "write": "Run the first write test (lowers the MMIO power limits and the time window of the long limit for a few minutes)?",
 }
 # the short line the tester answers in; the full question stands above it
 PROMPTS = {"read": "Collect data", "load": "Run the load test", "module": "Run the kernel module tests",

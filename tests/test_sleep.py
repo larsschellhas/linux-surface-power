@@ -151,7 +151,11 @@ class LoopTest(unittest.TestCase):
                 f.write(blob_text())
             p = subprocess.Popen([sys.executable, "-m", "surface_power.daemon", "--dry-run", "--no-ec", "--root", fs.root,
                                   "--blob", blob, "--run-dir", run, "--state-dir", state],
-                                 env=dict(os.environ, PYTHONPATH=SRC), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                 env=dict(os.environ, PYTHONPATH=SRC), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 # a blocked signal is inherited: a terminal that blocks SIGUSR1 (07.12.2026, the app's terminal pane:
+                                 # SigBlk 0x10200) would keep the daemon from ever seeing the resume signal
+                                 preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGUSR1, signal.SIGUSR2,
+                                                                                               signal.SIGTERM}))
             try:
                 def current():
                     try:

@@ -18,6 +18,7 @@ SOURCES = ("surface_rapl_mmio.c", "Kbuild", "Makefile")
 IN_MODULE_TABLE = {"Surface_Book_3_1899", "Surface_Pro_8_1983", "Surface_Pro_10_for_Business_2079"}
 LOCK_BITS = (1 << 31) | (1 << 63)
 PL1_FIELD, PL2_FIELD = 0x7FFF, 0x7FFF << 32
+WINDOW_FIELD = 0x7F << 17                      # the PL1 time window
 ENABLE_BITS = (3 << 15) | (3 << 47)            # enable and clamp of PL1 and PL2
 PLAUSIBLE_W = (3, 400)                         # [D]
 # Taint bits that are bad news when they appear during a test. Our own module sets O (out of tree), E (unsigned) and S

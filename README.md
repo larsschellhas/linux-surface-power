@@ -185,7 +185,7 @@ Surface Book 3). Each step is only unlocked by the one before:
    power (thermald, tuned, power-profiles-daemon, our daemon) are paused meanwhile and started again.
 3. **Kernel module, read only** (Intel; needs the kernel headers and build tools): builds `surface_rapl_mmio`, compares it with the register.
 4. **Kernel module with write permission,** writing nothing.
-5. **First write:** only if you type `write`. Lowers one power limit below what your machine allows now, measures, restores it.
+5. **First write:** only if you type `write`. Lowers the long and the short power limit and shortens the time window of the long one, all below what your machine allows now, measures, restores them.
 
 If a step finds something unexpected, the later ones do not run. For many models you are one of the first; the check
 tells you what is already known for yours. Everything it changes is undone, also if you press Ctrl+C or close the

@@ -21,6 +21,9 @@ CMDLINE = re.compile(r"^(lockdown|module\.sig_enforce|module_blacklist|modprobe\
 UNITS = ("surface-powerd", "surface-powerd-dryrun", "thermald", "tuned", "tuned-ppd", "tlp", "power-profiles-daemon", "surface-rapl")
 MSRS = ((0x17, "platform ID"), (0x606, "RAPL units"), (0x610, "PL1/PL2"), (0x601, "PL4"), (0x611, "package energy"),
         (0x614, "package power info"), (0x615, "PL3"), (0x65C, "platform PL1/PL2"))
+# ACPI IDs the kernel's int3400_thermal driver binds [C, `v7.3-surface-devel`]; thermald's adaptive mode needs one of them with its data vault
+INT3400_IDS = ("INT3400", "INTC1040", "INTC1041", "INTC1042", "INTC1068", "INTC10A0", "INTC10D4", "INTC10F3", "INTC10FC")
+THERMALD_CONF_DIRS = ("etc/thermald", "run/thermald")
 KERNEL_LINES = re.compile(r"\bmsr\b|\bmce\b|machine check", re.IGNORECASE)
 
 
@@ -118,8 +121,27 @@ def unit_states() -> dict:
     return out
 
 
+def _names(root: str, rel: str) -> list[str]:
+    try:
+        return sorted(os.listdir(os.path.join(root, rel)))
+    except OSError:
+        return []
+
+
+def thermal_framework(root: str) -> dict:
+    """What decides whether thermald can touch the MMIO zone (spec kernel-mmio-rapl.md 7): a device of the INT3400 family with its
+    driver and data vault, `/dev/acpi_thermal_rel`, and the names (never the content) of the configuration files it would read."""
+    devices = [n for n in _names(root, "sys/bus/acpi/devices") if n.split(":")[0] in INT3400_IDS]
+    bound = [n for n in _names(root, "sys/bus/platform/drivers/int3400 thermal") if n.startswith("INT")]
+    return {"int3400_devices": devices, "int3400_driver_bound": bound,
+            "data_vault": any(os.path.exists(os.path.join(root, "sys/bus/platform/devices", n, "data_vault")) for n in bound),
+            "acpi_thermal_rel": os.path.exists(os.path.join(root, "dev/acpi_thermal_rel")),
+            "thermald_files": {d: _names(root, d)[:20] for d in THERMALD_CONF_DIRS}}
+
+
 def software(root: str) -> dict:
-    return {"writers": supervisor.limit_writers(root), "units": unit_states(), "thermald_options": _thermald_options(root)}
+    return {"writers": supervisor.limit_writers(root), "units": unit_states(), "thermald_options": _thermald_options(root),
+            "thermal_framework": thermal_framework(root)}
 
 
 def _zone(path: str) -> dict:
