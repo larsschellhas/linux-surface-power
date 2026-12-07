@@ -66,6 +66,9 @@ Decided 23.11.2026; concept `docs/requirements/kernel-modules.md`, specs `docs/s
   adds `Signed-off-by`; the maintainer does, after reading and testing the code (the DCO is his). Cover letter and changelog say what the
   tool did, how the code was tested, and what could not be tested (`Documentation/process/generated-content.rst`). Commits in this
   repository that touch `kernel/` carry the `Assisted-by` line from the start, so a later `git format-patch` is already honest.
+  **Mainline submissions carry no `Assisted-by` line** (decided 07.12.2026): mainline removed the tag on 14.10.2026 (`1e035297ffda`
+  "docs: remove Assisted-by references"); the cover letter says how the tool was used, as `generated-content.rst` asks. Commits here and
+  contributions to linux-surface (whose tree still asks for the tag) are unchanged; drop the line when a commit from `kernel/` goes to mainline.
 - **Prototype first:** the module is built in a copy outside the repository, read-only by default, loaded by hand, never by an alias (exception:
   the beta of plan L9, decided 04.12.2026, installs it and loads it by name with `allow_write=1` at every start of the daemon); a
   device enters the DMI table only with the evidence list of `docs/specs/kernel-mmio-rapl.md` 6. Write tests run step by step on the
