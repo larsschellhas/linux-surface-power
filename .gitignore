@@ -34,3 +34,6 @@ build/
 
 # Result files of scripts/surface-power-check (they go into an issue, not into the repository)
 surface-power-check-*.md
+
+# Local load measurements for the control test
+control-load-*.json

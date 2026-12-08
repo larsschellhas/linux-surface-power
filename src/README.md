@@ -1,7 +1,7 @@
 # Source
 
-Python reference implementation of `../docs/specs/` (standard library only, Python ≥ 3.11). The Rust version (OD-2) will follow the
-same specs and test corpus.
+Python reference implementation of `../docs/specs/` (standard library only, Python ≥ 3.11). The production port will follow the same specs and test corpus. The choice of Rust or C is open in the
+[project plan](../docs/plan.md) (L2, OD-2).
 
 ```
 src/surface_power/

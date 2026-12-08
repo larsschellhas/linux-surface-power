@@ -1,6 +1,6 @@
 # Spec: supervisor
 
-Version 0.7, 05.12.2026 (0.7: section 8, commands get no notify socket; 0.6: section 5, the PL4 write of `surface-rapl.service` is logged but not counted (plan L8); the start line names SKU and profile file, `monitoring.md`; 0.5: section 4.2, an emergency only lowers limits; `yielded` stays `yielded`; a temperature emergency recovers on readings only; 0.4: section 4, held sensor values, `inputs.md` 7.1; 0.3: section 7, the restore before sleep is waited for, B16; 0.2: absent inputs, 2.5 and 4.1, work package B13). Implements FR-D1 – FR-D3, FR-S1 – FR-S7, FR-M4, NFR-5. Tests: AC-S1 – AC-S8. Markers as in `blob-format.md`.
+Version 0.9, 08.12.2026 (0.9: clarify repeated resume and how to verify restoration; 0.8: startup gates and held-input safety rules clarified; 0.7: section 8, commands get no notify socket; 0.6: section 5, the PL4 write of `surface-rapl.service` is logged but not counted (plan L8); the start line names SKU and profile file, `monitoring.md`; 0.5: section 4.2, an emergency only lowers limits; `yielded` stays `yielded`; a temperature emergency recovers on readings only; 0.4: section 4, held sensor values, `inputs.md` 7.1; 0.3: section 7, the restore before sleep is waited for, B16; 0.2: absent inputs, 2.5 and 4.1, work package B13). Implements FR-D1 – FR-D3, FR-S1 – FR-S7, FR-M4, NFR-5. Tests: AC-S1 – AC-S8. Markers as in `blob-format.md`.
 It takes over the proven parts of the prototype service (`../research/06-prototype-and-related-work.md`).
 
 ## 1. States
@@ -14,7 +14,7 @@ start ─► detect ─► (unsupported) ─► idle (no writes, exit 0)
          control ─► yielded (foreign change, read-only) │
              │  ▲                           │
              ▼  │ recover                   │
-         emergency (firmware values) ───────┘
+         emergency (only lower limits) ───────┘
              │
              ▼
          stop: restore snapshot, remove it
@@ -36,23 +36,23 @@ start ─► detect ─► (unsupported) ─► idle (no writes, exit 0)
    - No profile, but SMF and a blob: this is an "untested SMF device". The default is dry-run (FR-D3); `--control` overrides it.
    - No SMF or no blob: idle, with a clear message (FR-D2).
 4. **Blob check:** the blob is loaded and checked (`blob-format.md`). Any error leads to idle with the error (G-4).
-5. **Missing inputs:** the daemon reports every input the blob reads but this system never provides. Each one is checked against the outputs it can reach, directly or through internal nodes:
-   - **It reaches only log-only outputs:** allowed. Their controllers stay OFF.
-   - **Absent inputs (4.1)** are classified the same way, with one difference: the thermal actions (`110DF2A4/1, /2`) do not count as written for them. On the SB3
-     the base sensors 605/609 reach only the dGPU limit and the thermal actions [C], so a start with the base detached is allowed (approved by the
-     maintainer 25.11.2026); the dGPU stand-in waits for 609
-     and starts when it is back. (Before 25.11.2026 a missing base sensor was "unavailable" and the thermal actions forced dry-run, contrary to this text.)
-   - **It reaches a limit that Linux writes:** control is not allowed, only dry-run, and the reason is logged. An output classified as not needed
-     (`outputs.md` 10) is not written and does not count (corrected 25.11.2026; before, `110DF2A4/3` blocked several devices). Otherwise the blob would run on a fallback that is meant for a lost sensor, not for normal operation.
-   - **Documented deviation with a Windows fallback:** never blocks control. This is the case for the display brightness (DV-3).
-   - **Gets a Linux target later:** once an output gets one (e.g. a dGPU stand-in), its inputs become required automatically.
-6. **Outputs without a Linux path (2.6) [D]:** control is allowed only when every output of the blob is written: a powercap or MSR
-   target, the dGPU stand-in, a thermal action, a frequency cap for a throttle request, or a fan and charging output with a path on this
-   machine: a SAM request through the debug device (root and `surface_aggregator_cdev`), or the kernel's own path for 201 and 301
-   (`outputs.md` 9), or an output that needs none, with evidence (`outputs.md` 10). Otherwise the blob would regulate, for example, the CPU while its fan,
-   throttle or safety outputs go nowhere. The daemon then runs in dry-run and logs the outputs. `--allow-partial-outputs` overrides
-   this for field tests; the status file lists the outputs in `outputs_without_linux_path`.
-7. **Conflicts:** if thermald is active (`systemctl is-active thermald`, or its D-Bus name), the daemon refuses to start (FR-S6). systemd `Conflicts=` together with `After=thermald.service` normally prevents this (`Conflicts=` alone does not order the stop before the start: on 18.11.2026 a restart found thermald still running, `OnFailure=` started it again and the daemon stayed off for 25 min [M]). In every mode, the daemon logs a warning and writes `competing_writers` to the status file while thermald, tuned, TLP or power-profiles-daemon runs (checked at start and every 60 s): they write limits too, so the sysfs values of a dry-run differ from the computed ones. `surface-power-report` prints the same warning.
+5. **Requested mode and input checks:**
+   - `--dry-run` selects dry-run. Otherwise `--control` or a tested profile requests control. A profile still needs the checks below.
+   - An unavailable input blocks control if it reaches an active Linux output path, including a thermal action. The trace follows
+     internal nodes. The documented brightness fallback (DV-3), log-only outputs and outputs classified as unnecessary do not
+     block through this input check.
+   - An unavailable input to the dGPU stand-in disables that stand-in. The dGPU output then goes through the coverage check below, and any other active paths from the input are checked as usual.
+   - A temporarily absent base sensor blocks startup only if it reaches a written limit other than the dGPU stand-in or a thermal
+     action. If it reaches the stand-in, the stand-in waits for the sensor to reappear. See [base detachment](#41-absent-inputs-b13-c-windows-client-lifetime-d-linux-rule).
+6. **Output and profile checks:**
+   - Every blob output needs a Linux route or an evidence-backed classification as [unnecessary](outputs.md#10-outputs-that-need-no-linux-path-adaptersnotneededpy).
+     Coverage includes powercap, MSR, thermal actions, throttle caps, fan and charging routes and the dGPU stand-in where enabled.
+     An unsupported blob line that reaches a device output also prevents control.
+   - `--allow-partial-outputs` bypasses the coverage check for field tests. Missing inputs to the remaining active paths,
+     unsupported blob lines, and the startup PL4 guard still apply. The status file lists `outputs_without_linux_path`.
+   - When the profile enables `pl4_requires_ec` and there are EC inputs on the active PL4 route, the
+     [PL4 startup guard](outputs.md#32-profile-option-pl4_requires_ec-d) must pass.
+7. **Conflicts:** if control was requested and thermald is active (`systemctl is-active thermald`, or its D-Bus name), the daemon exits idle (FR-S6). Dry-run can still report competing writers. systemd `Conflicts=` together with `After=thermald.service` normally prevents this (`Conflicts=` alone does not order the stop before the start: on 18.11.2026 a restart found thermald still running, `OnFailure=` started it again and the daemon stayed off for 25 min [M]). In every mode, the daemon logs a warning and writes `competing_writers` to the status file while thermald, tuned, TLP or power-profiles-daemon runs (checked at start and every 60 s): they write limits too, so the sysfs values of a dry-run differ from the computed ones. `surface-power-report` prints the same warning.
 
 ## 3. Snapshot and restore (FR-S1, FR-S2)
 - **Contents:** before the first write, the supervisor saves every value it may write:
@@ -83,13 +83,20 @@ start ─► detect ─► (unsupported) ─► idle (no writes, exit 0)
 - **Reset tool:** `surface-power-reset` (`ExecStopPost`) restores from the file if it still exists, then deletes it. If the marker `gpu-cap` is left, it first asks the clock helper to remove the GPU clock cap (`dgpu-standin-service.md` 6). It does not import the engine.
 
 ## 4. Emergency rules (FR-S4) [D]
-These do not depend on the blob. They are generous, so that Windows-parity behaviour never triggers them.
+These are Linux safety rules. The numeric thresholds are fixed. The blob graph determines which device inputs the rules monitor.
 
 | Rule | Trigger | Recovery |
 |---|---|---|
 | Skin hot | any SAM skin sensor the blob reads (`2E8B14C2/501-699`), or a temperature behind a controller, ≥ 60 °C for 10 s | below 55 °C for 60 s |
 | CPU hot | package temperature ≥ 105 °C for 10 s (TjMax is 100 °C on the SB3; the hardware already throttles there) | below 95 °C for 60 s |
-| Core inputs lost | a controller input, a temperature behind a computed controller input, or the slider stays invalid or held for 60 s while its source is present. A held value (`inputs.md` 7.1, 7.2: the last value of a temperature sensor or of the power mode that cannot be read) counts like an invalid one. Inputs this system does not provide from the start and absent inputs (4.1) do not count; their controllers stay OFF and the blob runs on its block defaults. An absent input that reaches a written limit counts as lost | valid and not held again for 10 s, or the input becomes absent |
+| Core inputs lost | The monitored input set contains an invalid or held channel for 60 s. | The set is clear of invalid and held channels for 10 s. |
+
+The monitored set includes process inputs of controllers, temperatures feeding computed controller inputs, and the slider if used.
+An absent input reaching a written limit also counts, with the same exclusions as at startup. Permanently unavailable inputs, other
+absent inputs, internal nodes and power-tracker channels (`28B7BD85`) are excluded. The latter have a separate
+[PL3/PL4 output guard](outputs.md#31-holding-pl4-and-pl3-while-their-ec-inputs-are-invalid-d).
+For a monitored sensor that uses a cached reading, the safety timer starts on the first failed read, so the input-loss rule can
+lower limits in the cycle the 60 s adapter hold expires.
 
 A held value can start the skin or CPU rule but never ends it: neither recovers while one of its sensors is held.
 
@@ -113,12 +120,12 @@ below the base hub) exist only while the base is attached. Windows removes the b
 offline and the blob runs on its block defaults; there is no device-wide fallback in the SMF core [C, raw note `b13-basis-sensoren-2026-11-24.md` 2, 12].
 - **Absent:** a base channel the blob reads whose source device is not present. It is invalid (block defaults: controller OFF with `U_off`, window comparator 1, min
   over the remaining nodes) and does not count for "core inputs lost". The transition is logged once; `status.json` lists it as `inputs_absent`.
-- **Lost:** a channel whose source device is present but whose reads fail (e.g. `EIO`). It keeps its last value for 60 s (`inputs.md` 7.1) and counts from the first failed read (60 s, then emergency).
+- **Read failure with the source still present:** see the [sensor hold rule](inputs.md#71-a-temperature-sensor-that-cannot-be-read-d-maintainer-28112026) and the monitored set above.
 - **Look-up:** the input adapter looks a missing or vanished base source up again, at most every 5 s, and takes only a `surface_thermal` device with SSAM category `03`
   and target `02`; the kernel may give the re-created device another hwmon index and the old index to another device (7.3.6-1-surface: `hwmon5` → `hwmon11`, `hwmon5`
   then a fan [M, 24.11.2026]). A source that is back is read at once; the transition is logged once.
-- **Emergency:** a running emergency ends 10 s after its inputs are valid or absent (maintainer's decision B13-7, 24.11.2026).
-- **Reach:** an absent input that reaches a written limit (2.5, without the thermal actions) counts as lost; for the SB3 the base sensors reach no limit [C].
+- **Input-loss recovery:** when detachment removes an input from the monitored set, the same 10 s recovery rule applies (maintainer's decision B13-7, 24.11.2026).
+- **SB3 graph:** base sensors can influence the dGPU stand-in and thermal actions [C]. Those paths are handled by the absence rules in 2.5.
 - **Not used:** the posture (3 = no valid form factor) as a criterion: on 19.11.2026 it was 3 for one second while the sensors stayed missing [M].
 - Only the SB3 13" and 15" blobs of the corpus read base channels [C, 24.11.2026]. Tested on a fake sysfs (`tests/test_base_detach.py`) and with a real detach on the SB3 15" 25.11.2026 (7.3.6-1-surface, daemon in control, raw `b13-messung-2026-11/results/b13-check-20261125-0959.txt`): 605/609 absent at 10:00:17, back at 10:00:41 under `hwmon8`, 90 of 90 samples in control, no emergency [M].
 
@@ -193,7 +200,7 @@ A profile is a small TOML file in `profiles/`. It holds no limit values (G-2). F
   - `blob.source`: `efivar` or a file path (form C devices).
 - **Engine and I/O:**
   - `engine.variant`: `classic` or `direct`;
-  - `inputs.overrides`: channel → source, for example a different hwmon sensor;
+  - `inputs.overrides`: proposed channel-to-source overrides. The Python reference uses its built-in channel mappings; this field has no runtime effect;
   - `inputs.panel_max_nits`: optional;
   - `outputs.pl3`: `false` by default;
   - `outputs.fan_thresholds`: `false` by default; `true` lets the daemon send the fan, PROCHOT and charge-rate temperature thresholds (302-311, `outputs.md` 9). No shipped profile sets it;
@@ -208,50 +215,27 @@ A profile is a small TOML file in `profiles/`. It holds no limit values (G-2). F
 The SB3 15" profile is the only tested one in phase 4.
 
 ## 7. Suspend and resume (FR-E5, NFR-5)
-The reference implementation uses only the Python standard library, so it does not listen on D-Bus. A systemd sleep hook
-(`packaging/system-sleep/surface-power`) sends `SIGUSR2` before sleep and `SIGUSR1` after resume [D].
-- **Before sleep:** `SIGUSR2` (logind `PrepareForSleep(true)` in a later version) → restore the firmware values, pause the loop, confirm it in the status file.
-- **After resume:** `SIGUSR1` →
-  1. `engine.reset()`;
-  2. forget held and last sensor values (`inputs.md` 7.1), request EC data (`inputs.md` 6);
-  3. a fresh energy reference for power readings;
-  4. continue.
-- **The dGPU is not touched before sleep (26.11.2026):** the sleep hook runs after `nvidia-suspend.service`, where a call to the NVIDIA
-  driver hangs until the resume. On the SB3 the release of the clock cap there held up the whole restore: the daemon logged `paused` only
-  after the resume [M]. The cap stays; after the resume it is sent again (`dgpu-standin-service.md` 6).
-- **The pause comes before `nvidia-suspend.service` (B16, second part, 26.11.2026):** with the idle gate the daemon talks to the GPU, and
-  `nvidia-suspend.service` wakes it before suspending the driver. In the first series test (wheel with the first part, 26.11.2026 17:20) the
-  signal was sent right after that service, the daemon did not take it for the whole 5 s the hook waited, in three of three cycles read, and
-  logged `paused` only after the resume [M]. Most likely it was stuck in an NVML call made when it saw the GPU awake [H, the daemon's state
-  during the wait was not recorded; the hook records it now]. The unit `surface-power-sleep.service` (`Before=sleep.target`,
-  `Before=nvidia-suspend.service` …, `StopWhenUnneeded=yes`) runs the hook's `pre` first and its `post` when the sleep is over or given up. A
-  second sleep or resume signal changes nothing.
-  **On the SB3 (wheel `8852f9a4…`, 26.11.2026 17:56) [M]:** three s2idle cycles with the GPU idle: `paused` and the restore 1 ms after the signal,
-  both before `Starting nvidia-suspend`; the hook's second signal changed nothing; control and the stand-in back after each resume. This fits the
-  explanation above but does not show where the daemon was stuck before. Two further cycles right after a GPU load (cap set until the load ended, GPU awake, 18:01) passed the same way: restore 4 ms and 1 ms after
-  the signal, before `nvidia-suspend`. The second resume signal
-  (the unit's stop) comes after `surface-rapl.service`; in two of the three cycles the daemon logged the unit's PL4 write as a foreign change
-  and wrote PL4 again (plan L8: until 04.12.2026 such lines counted towards the three within 60 s that make the daemon yield; since then they are logged and not counted, section 5).
-- **The restore before sleep is waited for (B16, 26.11.2026):**
-  - The daemon's wait between two cycles ends at once on a signal (`signal.set_wakeup_fd`). Before, `time.sleep` went on after the signal
-    handler [C] while the hook waited 1 s and returned: signal to `paused` took 0.1 – 0.9 s in twelve cycles, and in two cycles of 26.11.2026
-    the line came only after the resume, so nothing was restored before sleep [M; one explained by the GPU release, the other not [H]].
-  - After the restore the daemon writes its status with `state: paused` and logs the time since the signal.
-  - The hook signals only an active unit, before and after the sleep, and only its main process (`--kill-who=main`). Before
-    29.11.2026 the resume signal also reached `surface-power-reset`, running as `ExecStopPost` after a watchdog kill, and ended
-    it (`status=10/USR1`) [M, SB3]. A unit that is starting is not signalled either: its signal handlers are not installed yet [C].
-  - The hook returns when the status says `paused`, after 5 s at the latest; then it says in the journal that
-    the values may not be restored. A hanging daemon never blocks a sleep.
-  - Tests `tests/test_sleep.py` (signal wake-up, confirmation, the real loop in its own process: below 0.4 s; with the old wait up to 0.74 s),
-    the hook with a fake `systemctl`. Not yet tested on the device.
-- **MMIO path:** the restore before sleep includes the MMIO copy; after the resume the first cycle writes it again (`kernel-mmio-daemon.md` 7).
-- **Fallback:** without the hook, a `CLOCK_BOOTTIME − CLOCK_MONOTONIC` jump of more than 5 s counts as a resume [D]. In that case
-  the firmware values are not restored before sleep.
-- **Real sleep:** a jump of more than 1 s of the same two clocks tells the thermal actions and the backstop that the machine has slept A hibernation that failed makes the same jump, so the thermal actions take it only as "that command had its turn" (`outputs.md` 7).
-  (`outputs.md` 7); a resume signal alone does not.
+
+- `packaging/system-sleep/surface-power` sends `SIGUSR2` before sleep and `SIGUSR1` after resume, only to the
+  main process of an active unit. The signal wakes the daemon from its cycle wait.
+- Before sleep, the daemon attempts to restore firmware values, including the MMIO copy where applicable, then
+  publishes `state: paused`. The hook waits up to 5 s for that state and logs a warning if it times out.
+  The state records that the restore attempt finished. Check the journal for restore errors.
+- `surface-power-sleep.service` starts the pause before `nvidia-suspend.service`. The daemon makes no NVML or
+  helper call as part of the pause, so a held dGPU cap stays in effect. The next sample can reapply or release it.
+- After resume, the daemon resets the engine, clears held and last sensor values, requests EC data again and
+  takes a new energy reference. The first cycle reapplies the output targets. Signals pending together are processed
+  as one resume. If another resume signal is handled in a later cycle, the handler repeats the scheduler reset and clears
+  input holds again. The daemon keeps the resumed mode.
+- A jump of more than 5 s in `CLOCK_BOOTTIME − CLOCK_MONOTONIC` detects a resume without the hook. It cannot
+  restore firmware values before sleep. The thermal actions and their backstop use a jump of more than 1 s to
+  recognise a sleep cycle. This also happens after a failed hibernation ([outputs](outputs.md) section 7).
+- Tests are in `tests/test_sleep.py`. Five SB3 cycles on 26.11.2026 confirmed the pause before NVIDIA suspend
+  [M], including two cycles immediately after a GPU load. Details and failures before the fix are in the
+  [sleep history](../archive/supervisor-sleep-history.md).
 
 ## 8. Watchdog (FR-S3)
-- **systemd watchdog:** `Type=notify`, `WatchdogSec=30`. The loop sends `WATCHDOG=1` once per cycle, only after a complete cycle, and also while paused for sleep. 30 s lies above the kernel's 20 s limit for freezing tasks: a suspend that hangs in the freezer (seen on the SB3 with a FUSE mount, 16.11.2026) stops the loop for up to 20 s [M].
+- **systemd watchdog:** `Type=notify`, `WatchdogSec=30`. The loop sends `WATCHDOG=1` after a complete cycle. See the pause and re-arm behaviour below. 30 s lies above the kernel's 20 s limit for freezing tasks: a suspend that hangs in the freezer (seen on the SB3 with a FUSE mount, 16.11.2026) stops the loop for up to 20 s [M].
   The loop can also stall under system-wide memory pressure: on 18.11.2026 a OneDrive client grew to 14 GB, swap filled and the loop missed the watchdog (SIGABRT, 25 min on thermald) [M for the sequence, H for the stall's mechanism]. The unit therefore sets `MemorySwapMax=0`, `MemoryLow=64M` and `OOMScoreAdjust=-500`, and the daemon enables Python's `faulthandler`, so that a hang ended by the watchdog leaves the stacks in the journal.
 - **Off during a system sleep [D]:** systemd measures the deadline on `CLOCK_MONOTONIC` [C, systemd v255 `service.c`,
   `service_start_watchdog`]. That clock can run on during s2idle while the daemon is frozen: on the SB3 by 283 s in a sleep of 14 h

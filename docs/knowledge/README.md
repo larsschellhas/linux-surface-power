@@ -4,14 +4,13 @@ Established facts and known traps that are easy to get wrong, each with its evid
 the maintainer's yes) are in `CLAUDE.md`; facts are here, so that they are versioned with the documentation and reach every reader, not only
 an assistant. Started 24.11.2026.
 
-| File | What is in it |
-|---|---|
-| [`rapl-power-limits.md`](rapl-power-limits.md) | the two copies of PL1/PL2 (MSR and MMIO), which one is in force, enable and clamp, what the kernel's RAPL core does with a write, reading the MMIO copy, thermald |
-| [`module-signing.md`](module-signing.md) | refused modules, which keys are safe to enrol, reading pending requests, what enrolling a key does to the TPM disk unlock |
-| [`sb3-test-practice.md`](sb3-test-practice.md) | how to run valid hardware tests on the Surface Book 3 15" (reference device): signing, suspend, services, measuring |
-| [`sb3-dgpu-clock.md`](sb3-dgpu-clock.md) | the SB3 dGPU under a graphics-clock cap: how fast the power follows, power and throughput over the cap, temperature, the memory clock cannot be locked |
-| [`sb3-sleep-and-hibernation.md`](sb3-sleep-and-hibernation.md) | sleep and hibernation on the SB3 as a service sees them: late sleeps, hibernation not set up, a failed hibernation that looks like a sleep, power commands in tests |
-| [`sb3-detach-and-base.md`](sb3-detach-and-base.md) | detaching the Surface Book 3 base: what the base sensors reach in the blob, what Windows and Linux do on detach and re-attach, hwmon index changes, the dGPU Xid after a detach, DKMS and apt traps |
+| Topic | Established findings | Evidence and technical reference |
+|---|---|---|
+| Package power and MMIO | [RAPL power limits](rapl-power-limits.md) | [SB3 root cause](../research/01-sb3-root-cause.md), [Pro 10 battery and timing](../research/13-pro10-battery-and-timing.md), [MMIO evidence](../research/15-mmio-evidence.md) |
+| SMF blobs and controllers | [Individual blobs](../devices/blobs/README.md), [blob format](../specs/blob-format.md), [engine](../specs/engine.md), [PID](../specs/controller.md) | [SMF architecture](../research/03-smf-architecture.md), [device survey](../research/04-smf-device-survey.md), [newer blobs](../research/09-newer-blobs.md) |
+| Inputs and outputs | [How to trace a channel](smf-channels.md), [SSAM request behaviour](ssam-ec-requests.md), [corpus channel index](../devices/channels.md), [input adapters](../specs/inputs.md), [output adapters](../specs/outputs.md), [deviations](../specs/deviations.md) | [Linux interfaces](../research/05-linux-interfaces.md), [thermal outputs](../research/10-outputs.md), [fan and charging](../research/11-fan-charging.md), [remaining outputs](../research/12-remaining-outputs.md), [SB3 battery client](../research/16-sb3-battery-client.md) |
+| dGPU | [SB3 clock caps](sb3-dgpu-clock.md), [stand-in service](../specs/dgpu-standin-service.md) | [Laptop Studio 1 and 2](../research/14-laptop-studio-dgpu.md) |
+| Hardware and test practice | [Module signing](module-signing.md), [SB3 test practice](sb3-test-practice.md), [SB3 detach](sb3-detach-and-base.md), [SB3 sleep and hibernation](sb3-sleep-and-hibernation.md) | [Windows measurements](../research/02-windows-measurements-sb3.md), [closed-loop simulation](../research/07-closed-loop-simulation.md), [SB3 field tests](../research/08-field-tests-sb3.md), [safety simulation results](../research/17-safety-simulation-results.md) |
 
 Rules for this folder:
 - Every statement carries [C] (driver code, kernel or other source), [M] (measured, with device and date) or [H]; a source is named.

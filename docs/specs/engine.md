@@ -1,7 +1,7 @@
 # Spec: evaluation engine
 
-Version 0.1, 14.11.2026. Implements FR-E1 – FR-E7. Tests: AC-E1 – AC-E9. Markers [C], [M], [H], [D] as in `blob-format.md`.
-The controller blocks are specified separately in `controller.md`.
+Version 0.2, 07.12.2026 (reference implementation and scheduler clarification). Implements FR-E1 – FR-E7. Tests: AC-E1 – AC-E9. Markers [C], [M], [H], [D] as in `blob-format.md`.
+See the [blob format and block registry](blob-format.md) for graph construction, the [PID spec](controller.md) for controller behaviour, and the [blob index](../devices/blobs/README.md) for device configurations.
 
 ## 1. Principles
 - **Pure:**
@@ -25,13 +25,13 @@ The controller blocks are specified separately in `controller.md`.
 ## 3. Evaluation
 
 ### 3.1 One evaluation run [C]
-`evaluate(instance, timer)` runs every block of that instance:
+`evaluate(instance, timer, now_ms)` runs every block of that instance:
 - **Order:** stage by stage, from 0 up to the highest stage; within a stage, in file order. A stage without blocks is skipped.
 - **Arguments:** each block gets its inputs, its outputs, its divider, the `timer` flag and a shared `active` flag.
 - **`active`:** starts `False`. A controller sets it to `True` when it wants the periodic timer (`controller.md` 4).
-- **Result:** the values of all output slots and `active`.
+- **Result:** the values of the device output slots written so far and `active`. Output slots start invalid and retain their last written value between runs.
 
-Blocks within a run see the values written earlier in the same run. A block that reads a node written by a later stage sees the value from the previous run. This follows from the order; nothing extra is needed.
+Blocks within a run see the values already written in that run. A block that reads a node written by a later stage sees the value from the previous run. This follows from the order; nothing extra is needed.
 
 ### 3.2 Common helpers [C]
 - **`inputs_ok(block)`:** `n_in > 0` and every input slot is valid. A block with no inputs is never "ok".
@@ -39,9 +39,10 @@ Blocks within a run see the values written earlier in the same run. A block that
 - **`round_half_up(x)`:** `trunc(x + 0.5)`, truncation toward zero. For negative `x` this is not symmetric, e.g. `round_half_up(-0.7) = 0`.
 
 ### 3.3 Scheduling (FR-E2)
-The `Scheduler` drives evaluations from a monotonic time in ms that the caller passes in. It holds one state per instance: period 1000 or 5000 ms [C], `timer_running`, `next_due`.
+The `Scheduler` drives evaluations from a monotonic time in ms that the caller passes in. It holds one state per instance: period 1000 ms for instance 0 or 5000 ms for instance 1 [C], `timer_running`, `next_due`.
 - **Asynchronous run:**
-  - When `set_inputs()` changes the value or validity of any input slot read by an instance, that instance gets one run with `timer = False` [H: Windows evaluates on input changes; the exact trigger set is not read].
+  - On the first scheduler step, every runnable instance gets an asynchronous run.
+  - After that, when `set_inputs()` changes the value or validity of any input slot read by an instance, that instance gets one run with `timer = False` [H: Windows evaluates on input changes; the exact trigger set is not read].
   - Async runs never advance a controller's divider counter.
 - **Timer runs:**
   - While `timer_running`, a run with `timer = True` is due every period, at fixed rate: `next_due += period` [C].
@@ -50,20 +51,20 @@ The `Scheduler` drives evaluations from a monotonic time in ms that the caller p
   - After every run, `timer_running` takes the `active` result of that run [H: the Windows core starts the timer when a controller becomes active and stops it when none is; the exact flags were not traced].
   - On a start (False → True), `next_due = now + period`.
 - **Coalescing:** if a timer run is due in the same `step()` as an input change, only the timer run happens. It sees the new inputs [D].
-- **Instances:** each instance has its own timer. Internal nodes are shared between instances [H]. All known blobs use instance 1 only; a blob that uses instance 0 is marked "untested" by the `blob` tool.
+- **Instances:** each instance has its own timer. The Python reference shares internal nodes between instances. The equivalent Windows behaviour remains [H]. All known blobs use instance 1 only; a blob that uses instance 0 is marked "untested" by the `blob` tool.
 
 ### 3.4 Reset (FR-E5) [C]
 `reset()` is called on resume from suspend or hibernate (Windows: D0 entry, not at start).
 - Every controller is reset as in `controller.md` 5.
 - Blocks without state are unchanged.
-- If any timer was running before the reset, every instance with a running timer gets one immediate timer run, and its timer runs on from there.
+- Every instance whose timer was running gets one immediate timer run. Its next due time is anchored at the reset time plus one period. The result of that run determines whether the timer stays running.
 
 ### 3.5 Controller variant (FR-E4)
-`Engine(graph, variant=…)` selects the controller state machine:
+`build_graph(parsed, variant=…)` selects the controller state machine:
 - **`classic`:** cores ≤ 3.140, e.g. the SB3.
 - **`direct`:** cores ≥ 3.159.
 
-The device profile gives the default from the core version in the device's driver package. Cores 3.141 – 3.158 are not known and use `classic` [H].
+The daemon uses an explicit `--variant` if supplied, then the matching profile, then `direct` if there is no profile. The profile records the variant inferred from the device driver package. For cores 3.141–3.158 the correct variant is unresolved. The earlier recommendation was `classic` [H].
 
 ### 3.6 Parameters with channel references
 From core 3.204.23 a parameter may be an expression that reads channels, e.g. `({VN208}+30)` (`blob-format.md` 4.2). The core keeps such expressions and evaluates them in every run of the block, before the block computes [C, read for the lookup table, conditional table, multiply/divide, hysteresis table and quantiser, EWMA].
@@ -142,7 +143,7 @@ Parameters are listed in blob column order, after the channel references. Each b
     - kind 3: `x < a or x > b` (outside the window);
     - kind 0: never.
 
-## 5. Blocks of newer blobs (phase 5)
+## 5. Blocks of newer blobs
 Read from the newer cores (3.140 to 3.205.23, x64) [C] unless marked otherwise. Blocks that are not specified here yet are still treated as unknown by the loader (`blob-format.md` 7).
 
 ### 5.1 Conditional table (`76536F66`)

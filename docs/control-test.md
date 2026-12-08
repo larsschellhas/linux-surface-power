@@ -3,9 +3,9 @@
 A first supervised run of about 30 minutes, with the daemon writing PL1 and PL2 through our kernel module, the way Windows does.
 Running it all the time is the next step, the [beta](beta.md).
 
-**Who:** devices whose three module steps and first write passed in `surface-power-check` **and** that are in the module's device table (today
-the Pro 10 for Business `…_2079` and the Pro 8 `…_1983`). The Pro 8 cannot run it yet: its kernel has no temperature sensor node, so the daemon
-stays in dry-run. A Pro 9 can join once its module steps have passed and we have added it to the table.
+**Who:** follow the [current invitation in the plan](plan.md#help-wanted). Your device must be in the module's table,
+its module stages and first write must have passed, and its profile must pass the
+[safety simulation](research/17-safety-simulation-results.md).
 
 **Please read first.** This is experimental software. Our safety simulation checks every device profile with the blobs of its devices, and we ask for this test only on devices whose profile passes it ([results](research/17-safety-simulation-results.md)). It runs on a model, not on your device. If your device gets too hot, the daemon may hibernate it, suspend it or power it off, in the last step by force. It tries to hibernate only where resume is set up. Suspend, power-off and forced power-off have been tested on one device, a Surface Book 3 15", with a lowered test temperature. Hibernation has not been tested properly yet: it was not set up on that machine. The daemon can set limits
 **higher** than your firmware does. Save your work, stay at the machine and use the charger. A reboot brings back the firmware values.
@@ -17,7 +17,7 @@ All commands run in the checkout. The daemon is installed for the test as a comp
 ```bash
 git pull
 ```
-Stop everything else that writes power limits, your own services included:
+Record which services are running, then stop the ones that write power limits, including your own. For thermald:
 ```bash
 sudo systemctl stop thermald
 ```
@@ -31,15 +31,19 @@ sudo modprobe -a msr surface_aggregator_cdev
 
 ## 2. Load the module with write permission
 ```bash
-rm -rf /tmp/srm && cp -r kernel/surface-rapl-mmio /tmp/srm && make -C /tmp/srm
+build_dir=$(mktemp -d)
+cp kernel/surface-rapl-mmio/Kbuild kernel/surface-rapl-mmio/Makefile \
+   kernel/surface-rapl-mmio/surface_rapl_mmio.c "$build_dir/"
+make -C "$build_dir"
 ```
-Only if `cat /sys/module/module/parameters/sig_enforce` shows `Y`: sign it with your enrolled key (the check names its folder; this is the
-usual one on Debian-based systems):
+If `cat /sys/module/module/parameters/sig_enforce` shows `Y`, sign the module with your enrolled key.
+Use the paths reported by the check. See the [signing guide](specs/tester-kit.md#8-signing) for setup.
+This example uses the standard Debian-based key paths:
 ```bash
-sudo /lib/modules/$(uname -r)/build/scripts/sign-file sha512 /var/lib/shim-signed/mok/MOK.priv /var/lib/shim-signed/mok/MOK.der /tmp/srm/surface_rapl_mmio.ko
+sudo /lib/modules/"$(uname -r)"/build/scripts/sign-file sha512 /var/lib/shim-signed/mok/MOK.priv /var/lib/shim-signed/mok/MOK.der "$build_dir/surface_rapl_mmio.ko"
 ```
 ```bash
-sudo insmod /tmp/srm/surface_rapl_mmio.ko allow_write=1
+sudo insmod "$build_dir/surface_rapl_mmio.ko" allow_write=1
 ```
 
 ## 3. Install and start the daemon
@@ -57,8 +61,8 @@ journalctl -fu surface-powerd
 The first lines must say `mode control` and `PL path mmio`. If they say `dry-run` or `PL path msr`, stop (step 5) and post the log.
 
 ## 4. Use the machine for about 30 minutes
-Some minutes idle, some under load, and **one suspend** of at least a minute. A run that counts towards the beta needs at least 10 minutes
-under load and 10 minutes on battery ([beta](beta.md)). For the load, without sudo:
+Include idle time, load and a suspend of at least one minute. For a run to count towards the beta, follow the
+[load and battery requirements](beta.md#who). Run the load tool without sudo and let it finish before suspending:
 ```bash
 python3 scripts/control-load.py
 ```
@@ -74,7 +78,7 @@ Stop early if fans or temperatures behave oddly, or the log shows `emergency` or
 ```bash
 sudo systemctl stop surface-powerd
 ```
-The log must end with `stopped; firmware values restored`. Save the log, the last status and the daemon's time series:
+Save the log, the last status and the daemon’s time series:
 ```bash
 journalctl -b -u surface-powerd -u surface-power-sleep -o short-iso --no-hostname > control-test.log
 ```
@@ -84,31 +88,43 @@ cp /run/surface-power/status.json control-status.json
 ```bash
 cp /var/lib/surface-power/series-*.csv .
 ```
+Confirm that the daemon stopped and [check the journal for restore errors](#verify-restoration) before unloading the module.
+
 ```bash
 sudo rmmod surface_rapl_mmio
 ```
 ```bash
 sudo python3 -B scripts/mmio-pl-read.py | tee after-stop.txt
 ```
+Compare the MMIO values with the pre-test values where available, then remove the installation:
+
 ```bash
 sudo sh scripts/install-control-test.sh --remove
 ```
-Then start thermald again (`sudo systemctl start thermald`; with tuned: `sudo systemctl unmask --runtime tuned tuned-ppd` and
-`sudo systemctl start tuned tuned-ppd`) and your own services.
+Once restoration is verified, remove the temporary build directory and restore the services you stopped in step 1. If you masked tuned for the test,
+undo the temporary mask with `sudo systemctl unmask --runtime tuned tuned-ppd`. Start only the services that were running before.
 
-**If something went wrong** and the log has no `firmware values restored`: reboot.
+### Verify restoration
+
+Inspect the journal for this stop, including the `surface-power-reset` output from systemd’s `ExecStopPost` step.
+The daemon can print `stopped; firmware values restored` after a failed restore. Look for `restore failed`,
+an unreadable snapshot, a GPU cap removal failure or a warning that a setting requires a reboot.
+If the reset helper subsequently confirms restoration, keep both messages in the report. A warning that a setting
+requires a reboot still applies.
+
+If restoration fails or cannot be verified, keep the daemon stopped, save the journal, and reboot before resuming
+testing. Report the failure even if the reboot resolves it.
 
 ## 6. Post
-In your device issue: `control-test.log`, `control-status.json`, the `series-*.csv` files, `after-resume.txt`, `after-stop.txt`, whether you
-had the machine under load and on battery, and anything you noticed. Please look through the files first; issues are public.
+Review the files before posting in your public device issue. Include `control-test.log`, `control-status.json`,
+the `series-*.csv` files from this run, `after-resume.txt`, `after-stop.txt` and, if you ran the load tool,
+`control-load-*.json`. Say how long the machine was under load, on battery and suspended, and what you noticed.
 
 ## Heat requests (only when we ask, before the beta)
 The daemon may have to put a hot machine to sleep or power it off. This test shows that it really can on your device. For one stage, the
 temperature of the daemon's own hibernate request is lowered from 60 °C to 42 °C, which load reaches; everything else stays as installed.
-Stages 0 and 1 are asked of every device before the beta; stage 3 (power off) once per family of distribution, because what it shows
-depends on the distribution (logind, polkit, the service's sandbox) more than on the device. Passed so far: stages 0, 1 and 3 on a
-Surface Book 3 15" with Zorin OS 18 (based on Ubuntu 24.04), so the Ubuntu/Debian family needs no further stage 3. Hibernation has not worked in a test on any
-device yet, so stage 1 may behave differently where it is set up.
+The [beta criteria](beta.md#who) say which stages are required. Stages 0, 1 and 3 passed on a Surface Book 3 15"
+with Zorin OS 18 (Ubuntu 24.04 base). Stage 1 verified suspend on that machine. Successful hibernation remains unverified.
 
 **Save your work and stay at the machine.** Do steps 1 to 3 first (module loaded, daemon in control). Then one stage at a time; each asks
 you to type `yes` and puts load on the CPU by itself:
@@ -136,3 +152,5 @@ journalctl -u surface-powerd -u surface-power-sleep --since today -o short-iso -
 ```bash
 sudo sh scripts/install-control-test.sh --remove
 ```
+
+Restore the services you stopped during preparation as in step 5.

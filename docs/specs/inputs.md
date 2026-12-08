@@ -1,12 +1,12 @@
 # Spec: input adapters
 
-Version 0.9, 02.12.2026 (0.9: section 7.3, `1FB53D4C/31` keeps its last value too, B25; 0.8: section 7.2, the platform profile and the power source keep their last value too; 0.7: a temperature sensor that cannot be read keeps its last value, section 7.1; two statements marked as not implemented; 0.6: a detached base battery is not asked, B14; posture 2 measured; 0.3: base sensors absent and looked up again, B13; 0.4: section 5 checked in the SB3 display client, G1; 0.5: measured under Windows, no nits estimate). Implements FR-I1 – FR-I8, NFR-11. Tests: AC-I1 – AC-I3. Markers as in `blob-format.md`.
+Version 0.10, 07.12.2026 (0.10: reader states and source selection clarified; 0.9: section 7.3, `1FB53D4C/31` keeps its last value too, B25; 0.8: section 7.2, the platform profile and the power source keep their last value too; 0.7: a temperature sensor that cannot be read keeps its last value, section 7.1; two statements marked as not implemented; 0.6: a detached base battery is not asked, B14; posture 2 measured; 0.3: base sensors absent and looked up again, B13; 0.4: section 5 checked in the SB3 display client, G1; 0.5: measured under Windows, no nits estimate). Implements FR-I1 – FR-I8, NFR-11. Tests: AC-I1 – AC-I3. Markers as in `blob-format.md`.
 
 ## 1. Interface
 - **Adapter role:** each adapter owns one or more device input channels (`GUID/channel`). On `read(now_ms)` it returns `{channel: value | None}` in blob units. `None` means invalid.
-- **Reader:** the daemon calls all adapters once per second and passes the result to `Engine.set_inputs()`. It never passes zero for "missing" (FR-I4).
+- **Reader:** the daemon polls once per second and calls sources that provide channels the blob reads. The scheduler passes those values to `Engine.set_inputs()`. An unresolved reading is `None` (FR-I4).
 - **Unknown channels:** a channel that the blob reads and no adapter provides is reported once at start and stays invalid (FR-I8).
-- **Overrides:** a device profile (`supervisor.md` 6) may override a mapping. It may not invent values.
+- **Reader states:** an *unavailable* channel has no provider at startup. An *absent* channel has a provider that can reappear, such as a detachable base sensor. Both give the engine an invalid input. A *held* channel passes its last value to the engine as valid and is reported in `inputs_held`. See [runtime holds](#7-polling-and-cost-nfr-4) and the [supervisor](supervisor.md#2-device-detection-fr-d1--fr-d3) for the effect on control.
 
 ## 2. Channel mapping
 
@@ -146,7 +146,9 @@ The same payload also arrives as an EC event on some devices (surface-aggregator
 - **Adapter rating 0 on AC [H]:** the Pro 9 report tool read 0 mW with the charger connected, the daemon 38745 mW (a 39 W supply). On battery 0 is valid: the blob reads exactly 0 as "no adapter" (psys PL1 100 W, battery mode 1). On AC it cannot be true, so the daemon counts it as unknown (invalid), asks again after 5 s up to three times, then every 60 s. Cause of the first 0 not shown; the report tool had just sent a `0x69` that timed out (which it no longer sends there) [H]. `0x80000000` ("not present") stays invalid.
 - **Zero fields on the Pro 9 [H]:** the `0x53` answer is complete (21 bytes), but available input power (`/8`) and rest of platform (`/6`) read 0 on AC. The daemon uses them as 0. In the Pro 9 blob they reach only PL4: with a peak power of 142 W the clamp (130 W) hides them; with a low peak power (e.g. 40 W) a 0 in `/8` lowers PL4 a lot (peak 40 W: PL4 34 W with `/8` 0, 93 W with 45.7 W). Whether Windows takes these two fields from the `0x53` EVENT instead of the request is not shown (the event has the same layout on the SP7/Laptop 3, surface-aggregator-module#29). The daemon does not listen to events through the debug device (it needs the event ioctls, not used elsewhere): open point, to be decided with a Pro 9 `0x53` event log.
 - **Transport, in this order:**
-  1. **A kernel interface, when present.** Planned as an SSAM client driver in linux-surface. It exposes the same values as sysfs attributes and is upstreamable (OD-3).
+  1. **Kernel sysfs attributes, where available.** The adapter prefers `power_supply/BAT<n>/dptf/` and
+     `power_supply/ADP1/dptf/adapter_rating_mw` and also recognises the older groups `dptf_battery` and `dptf_power`.
+     It can mix the kernel and debug sources across batteries. Battery attributes are read each poll. The adapter rating has its own refresh and retry timing.
   2. **The debug character device `/dev/surface/aggregator`.** This is interim: it needs root and the `surface_aggregator_cdev` module. Without either transport, these channels are invalid and the result is the Windows fallback (psys 23 / 34.5 W on the SB3, `engine.md` 7).
 
 ## 7. Polling and cost (NFR-4)
@@ -154,39 +156,32 @@ The same payload also arrives as an EC event on some devices (surface-aggregator
 - **Only what the blob reads:** the temperature adapter reads only the `surface_thermal` channels the blob uses (each read is an EC
   request, ~2 ms; all 18 on the SB3 took ~30 ms per second [M]). Other adapters are not called at all when the blob reads none of
   their channels.
-- **Read failures:** a temperature sensor from hwmon follows 7.1. For every other source a failing read makes that channel invalid
-  for this cycle. (The earlier text here, "after 10 failures in a row the adapter logs once and retries every 30 s", is not
-  implemented: every source is read in every cycle [C, 28.11.2026].)
+- **Shared hold rule:** the adapters in 7.1–7.3 can reuse a previous good reading for 60 s from the first failure.
+  A good read clears the failure timer. Resume clears the cached reading. Without a cached value the channel is invalid at once.
+  A held value stays valid for graph evaluation and is listed in `inputs_held`. The [supervisor](supervisor.md#4-emergency-rules-fr-s4-d)
+  decides which held values count toward an emergency. Other sources follow their own validity rules.
 
 ### 7.1 A temperature sensor that cannot be read [D, maintainer 28.11.2026]
 Applies to the hwmon temperatures of section 2: SAM sensors (501-599), base sensors (601-699) and the CPU package (102).
-- **Hold:** the source is there but the read fails (any error, or text that is no number): the channel keeps the last value read from
-  it, for 60 s from the first failed read. After that it is invalid. One good read ends the hold and restarts the time.
-- **Nothing to hold:** without an earlier value (broken since the start) the channel is invalid at once.
+- **Read failure:** a read error or nonnumeric text uses the shared hold rule, then the channel is invalid.
 - **Absent:** a base sensor whose source is gone (`supervisor.md` 4.1) is invalid at once. Its last value is forgotten, also when the
   look-up finds a sensor again in the same read.
-- **Resume:** no value from before a sleep is held.
 - **Engine:** it gets the held value as valid. The controllers go on regulating on it: held above the set point the limit goes on
   falling, held below it the limit can rise within the controller's range, for at most 60 s. A held value can complete the 5 s of a
   thermal action (`outputs.md` 7).
-- **Supervisor:** a held value counts as lost (`supervisor.md` 4). The emergency for a controller input therefore starts 60 s after
-  the first failed read, in the cycle in which the hold ends: no cycle in between writes the released limit of an invalid input.
-- **Not a controller input** (e.g. 505, which reaches only the thermal actions on the Pro 9 and Pro 10): held for 60 s, then
-  invalid, no emergency.
+- **Safety:** see the [core-input loss and recovery rules](supervisor.md#4-emergency-rules-fr-s4-d).
 - **Shown:** `status.json` `inputs_held`; the journal names the sensor when a hold starts (at most once a minute per sensor) and when
   it ends without a value. The time series records the held value, which is what the engine got.
 - **Windows:** on a failed read or a value out of range, the SB3 base thermal client sends no update [C]; that the core then goes on
   with the old value is [H]. The temperature clients of other devices are other builds and have not been read [H] (DV-12). The
   limit of 60 s is ours.
-- **Tests:** `tests/test_sensor_hold.py` SH-1 … SH-9, on a fake sysfs only. Not run on a device.
+- **Tests:** `tests/test_sensor_hold.py` SH-1 … SH-9, on a fake sysfs. On the SB3 15", sensor 605 was held on 05.12.2026 and read successfully again 7 s later, without an emergency [M]. This observed the hold and recovery. The timeout remains covered by the fake-sysfs tests. Local source: `raw/arbeitsordner/langzeit/2026-12-07.md`.
   SH-1 hold and its end; SH-2 a good read restarts the time; SH-3 nothing to hold; SH-4 unparsable text; SH-5 resume; SH-6 absent
   base sensor; SH-7 the limit stays throttled until the emergency, which raises nothing (`supervisor.md` 4.2); SH-8 held values do not end the
   emergency; SH-9 nor a temperature emergency.
 
 ### 7.2 The power mode keeps its last value too [D, maintainer 29.11.2026]
-The slider state (section 3) comes from two sources, the platform profile and the power source. Each is held on its own, with the
-rules of 7.1 (60 s from its first failed read, forgotten at a resume, counted as lost by the supervisor, nothing to hold without
-an earlier value, listed as `2DD6960F/1` in `inputs_held`):
+The slider state (section 3) comes from two sources, the platform profile and the power source. Each follows the shared hold rule independently. While either source is held, `inputs_held` lists `2DD6960F/1`:
 - **Profile:** unreadable, or a name without a slider state (section 3).
 - **Power source:** no `Mains` supply can be read.
 - **Separately:** while the profile is held, unplugging the supply is still followed, and the other way round. The slider state is
@@ -203,16 +198,14 @@ an earlier value, listed as `2DD6960F/1` in `inputs_held`):
 `1FB53D4C/31` (Laptop Studio dGPU blobs) reads the same power source as the slider state, but through its own adapter, and was not
 held: the safety suite (B24, 02.12.2026) found that a Mains supply that becomes unreadable (a USB-C supply that re-enumerates
 [C, `_ac_online`]) made the blob fall back to its invalid-input result at once, PL4 150 W against 134.169 W unthrottled on the
-Studio 2 dGPU blob and 120 W against 61.088 W on the Studio 1 dGPU blob [M, simulation]. It now follows 7.1: 60 s from the first
-failed read, forgotten at a resume, counted as lost by the supervisor, nothing to hold without an earlier value, listed as
-`1FB53D4C/31` in `inputs_held`.
+Studio 2 dGPU blob and 120 W against 61.088 W on the Studio 1 dGPU blob [M, simulation]. It now follows the shared hold rule and is listed as `1FB53D4C/31` in `inputs_held`.
 - **Tests:** `tests/test_dgpu_on_battery_hold.py` DB-1 … DB-4, fake sysfs only. DB-1 held 60 s, then invalid; DB-2 the value comes
   back with the source; DB-3 nothing to hold before a first value or after a resume; DB-4 the log says it once. The safety suite's
   replay of AC-R5 on the two Studio dGPU blobs is the check on the whole daemon.
 
 ## 8. Inputs of the newer blobs (phase 6)
 What Windows sends is in `../research/09-newer-blobs.md` 4. Each adapter declares its channels only where Linux has the source; a
-missing source keeps the device in dry-run (`supervisor.md` 2.5). None of these channels is read by the SB3 blobs.
+missing source is evaluated by the [startup control rules](supervisor.md#2-device-detection-fr-d1--fr-d3). None of these channels is read by the SB3 blobs.
 
 ### 8.1 Display brightness in percent (`1FB53D4C/42`)
 - Windows sends the brightness setting of the current monitor in percent.

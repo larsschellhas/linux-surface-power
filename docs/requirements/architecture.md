@@ -62,7 +62,8 @@ Tools without root: `surface-power-blob` (dump, inspect, diagram), `surface-powe
 ## Language and implementation plan
 - **Reference implementation in Python** (standard library only, so it runs on any distro without dependencies). The prototype service code
   is reused for supervisor, monitor, notifier and reset.
-- **Production version in Rust** (OD-2), using the same specs and the same test corpus (unit tests, synthetic blobs, replay files).
+- **Production port** using the same specs and test corpus (unit tests, synthetic blobs, replay files). OD-2 originally preferred Rust,
+  with C as a fallback. The [active plan](../plan.md) leaves the choice open until the Python reference is complete.
 - The engine has no I/O, so it can be ported and cross-checked block by block.
 
 ## Phases (link to acceptance criteria)

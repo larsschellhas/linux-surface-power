@@ -1,6 +1,6 @@
 # Spec: SMF configuration blob format
 
-Version 0.1, 14.11.2026. Implements FR-B1 – FR-B9 (`../requirements/requirements.md`). Tests: AC-B1 – AC-B6.
+Version 0.2, 07.12.2026 (loader and graph diagnostics clarification). Implements FR-B1 – FR-B9 (`../requirements/requirements.md`). Tests: AC-B1 – AC-B6.
 
 Evidence markers as in the research notes:
 - **[C]**: read from the Windows driver code;
@@ -14,10 +14,10 @@ This spec describes the format only as far as needed to interoperate. It contain
 
 | Source | Where | Notes |
 |---|---|---|
-| UEFI variable | `/sys/firmware/efi/efivars/SMF_DATA_BLOB-a3d05fa9-db5e-490c-956e-a57384a4b70b` | Readable without root. The first 4 bytes are the EFI attributes and are stripped before decoding [C]. |
+| UEFI variable | `/sys/firmware/efi/efivars/SMF_DATA_BLOB-a3d05fa9-db5e-490c-956e-a57384a4b70b` | Read access depends on the system. The first 4 bytes are the EFI attributes and are stripped before decoding [C]. |
 | File | any path | A raw blob in delivery form A, B or C, an extracted text, or a Microsoft SMF firmware capsule (`Smf_*.bin`, `Surface.SMF*.bin`). |
 
-The loader takes a file path; with no path, it uses the UEFI variable. An empty or missing variable is reported as "no blob" (FR-D2).
+The loader takes a file path; with no path, it uses the UEFI variable. A missing or unreadable source and an empty EFI variable raise `NoBlob` (FR-D2). Malformed content raises `BlobError`. Explicit paths named `SMF_DATA_BLOB-*` or ending in `.efivar` are treated as EFI variables.
 
 ## 2. Delivery forms (FR-B3)
 
@@ -179,7 +179,7 @@ The graph builder:
    - **Error:** the first rule.
    - **Warning:** the second and third rules. A node that is read but never written is legal: such nodes exist in real blobs and hold 0 [C].
 
-Every error carries the 1-based line number in the preprocessed text and a reason. A blob with any error is not used for control (G-4).
+Line-specific errors include a 1-based source line and a reason. Container-level errors name the failure without a text line. A blob with any error is not used for control (G-4).
 
 ## 7. Block registry (FR-B7, FR-B8)
 
@@ -205,9 +205,13 @@ Blocks are looked up by algorithm GUID (upper case). Core type numbers are never
 | `54C09C3D` | EWMA filter | engine 5.5 | implemented |
 | `B34C9310`, `7C2D76F2` | PID cores (types 1, 2) | controller 7 | planned |
 
-Full GUIDs are in `src/surface_power/engine/registry.py`.
-- **Unknown GUID, not reaching an output:** a warning; the block is skipped and its outputs hold 0.
-- **Unknown GUID on a path to a device output:** the blob is not used for control. The `blob` tool lists the affected outputs (AC-B3).
+Full GUIDs are in the [block registry](../../src/surface_power/engine/registry.py). Unknown GUIDs, unsupported controller modes
+and channel expressions on block types that lack support are recorded as unsupported lines and skipped. A skipped line does not
+write its targets. An unwritten internal node stays at 0 and an unwritten device output stays invalid.
+
+The graph is unusable for control if an unsupported line reaches a device output, directly or through internal nodes.
+The [blob inspection tool](tools.md#1-surface-power-blob) lists unsupported lines and the device outputs they can reach (AC-B3).
+See the [engine spec](engine.md) for evaluation and the [blob index](../devices/blobs/README.md) for the graphs in the current corpus.
 
 ## 8. Export (FR-B9)
 The `blob` tool prints the parsed graph (`tools.md`). It never writes the decoded blob text into the repository or into a report that is meant to be shared.

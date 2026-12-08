@@ -108,7 +108,7 @@ For the Pro 8 and Pro 10 entries the code version: taken as `0ac2dd5`, the commi
   installed binary is exactly this code is [H], its strings match]:
   - It creates a cooling device on `intel-rapl-mmio:0` only without `--disable-active-power` and only when its `thermal-conf.xml` matches the platform or `force_mmio_rapl`
     is set, which its adaptive engine does. The adaptive engine (Ubuntu's unit starts thermald with `--adaptive`) needs an INT3400-type device with a GDDV data vault;
-    without it thermald falls back to the default engine. The SB3 has no Intel DPTF ACPI device (`outputs.md` 3.3 [M]), so the adaptive path does not apply there [H: its
+    without it thermald falls back to the default engine. The SB3 has no Intel DPTF ACPI device ([archived SB3 platform observation](../archive/msr-fallback-and-mmio-evidence.md#33-pl1pl2-linux-writes-the-msr-copy-windows-the-mmio-copy-c-for-windows-m-on-one-pro-10-d-for-linux) [M]), so the adaptive path does not apply there [H: its
     `thermal-conf.xml` not checked].
   - **In 2.5.6, adaptive mode with an MMIO zone writes `enabled=0` to `intel-rapl:0`** (log line "Disable rapl-msr interface and use rapl-mmio") and sets a 200 W target on
     the MSR device; this clears enable and clamp of PL1, PL2 and PL4 in the MSR copy. Master no longer writes `enabled=0` there.

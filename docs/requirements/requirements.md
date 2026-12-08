@@ -130,7 +130,7 @@ The design MUST NOT block L3 and L4. In particular the loader and engine MUST al
 | NFR-6 Portability | Works on current linux-surface kernels and distros (Debian/Ubuntu, Fedora, Arch) with systemd. Kernel lockdown MUST be supported, with reduced function where MSR is needed. |
 | NFR-7 Testability | Engine and parser are testable without hardware. Every block type has unit tests. Replays of the reference measurements run in CI. |
 | NFR-8 Confidentiality and licensing | The repository MUST NOT contain Microsoft code, drivers, firmware or blob content. Public tests use synthetic blobs. Real blobs are read from the device or from the user's own download. The project is licensed MIT OR Apache-2.0 (OD-5). Code from GPL projects MUST NOT be copied in. |
-| NFR-9 Maintainability | Clear separation of loader, engine, adapters, supervisor and monitor (see `architecture.md`). Python is the reference implementation; the long-term production version is **Rust** (C as fallback option). The Python code is written so it can be ported 1:1. The behaviour is defined by the specs and tests, not by the language. |
+| NFR-9 Maintainability | Clear separation of loader, engine, adapters, supervisor and monitor (see `architecture.md`). Python is the reference implementation; the production port uses the same behavior and tests (language decision tracked in the project plan, L2). The Python code is written so it can be ported 1:1. The behaviour is defined by the specs and tests, not by the language. |
 | NFR-10 Documentation | Every requirement links to its acceptance criteria. Every spec links to the requirements it implements. Deviations from Windows (G-3) are listed in one place. |
 | NFR-11 Upstream interfaces | Use of debug interfaces (SSAM cdev, raw MSR) is marked as interim. For each, a proper interface is designed so it can go into the Linux kernel (via linux-surface): e.g. an SSAM client driver exposing the `0x53` data and DPTF reads. The userspace side reads that interface when present and falls back to the cdev otherwise. |
 | NFR-12 Transparency | Contributions note AI assistance where used. |
@@ -149,7 +149,7 @@ The design MUST NOT block L3 and L4. In particular the loader and engine MUST al
 | ID | Question | Decision (14.11.2026) |
 |---|---|---|
 | OD-1 | Where the project lives | **Own repository** (`linux-surface-power`, public on GitHub). Integration into linux-surface or `surface-control` can follow later. |
-| OD-2 | Language | **Python as the reference implementation; Rust as the long-term production version** (C only if Rust is not accepted upstream). |
+| OD-2 | Language | **Python as the reference implementation.** Original preference: Rust, with C if Rust is not accepted upstream. [Plan L2](../plan.md) tracks the open choice for the production port. |
 | OD-3 | Interface for `0x53` | **SSAM cdev as an interim** solution; in parallel, a kernel SSAM client driver designed for upstreaming into the Linux kernel. |
 | OD-4 | Slider mapping | **Fixed, documented mapping** per FR-I3. |
 | OD-5 | License | **MIT OR Apache-2.0** (dual, as common for Rust). Kernel parts (e.g. the SSAM client) are written for the kernel tree under GPL-2.0, not in this repository. |

@@ -52,7 +52,7 @@ Windows leaves `0x610` at the firmware value (channels 56/57 are used by no blob
 - **Consequence for the limit in force:** with the MSR copy at its firmware value, the lower-copy rule caps the blob's PL1/PL2 at the firmware MSR value. On the
   SB3 the blob's highest values (30/61 W, Best performance on AC [M, `research/02`]) equal the firmware MSR values (30/61 W [M]), on the Pro 8 and Pro 9 the
   blob's 35/60 W on AC in the highest slider state (engine replay with assumed inputs) equal theirs (35/60 W [M, testers]); nothing is lost there. On the Pro 10 the blob allows up to 65/100 W against a firmware MSR
-  of 35/64 W [M, tester], so the MSR copy caps there, as it presumably does under Windows [H, `outputs.md` 3.3 "Windows' own limit"]. The status reports a
+  of 35/64 W [M, tester], so the MSR copy caps there, as it presumably does under Windows [H] ([archived Windows limit hypothesis](../archive/msr-fallback-and-mmio-evidence.md#33-pl1pl2-linux-writes-the-msr-copy-windows-the-mmio-copy-c-for-windows-m-on-one-pro-10-d-for-linux)). The status reports a
   computed value above the MSR copy (9).
 
 ## 4. Writing the MMIO copy
@@ -74,7 +74,7 @@ boot. Reasons this can happen: a locked register (the module refuses, `ENODATA`)
 - `enabled=0` is written only by the restore (5.2).
 ### 4.3 Values
 - Same output stage, same rules: blob range, hard limits (6), write on change only, read back.
-- **Window:** the existing window target (28 steps, rounded up as the Windows client does, `outputs.md` 3.2), with the path
+- **Window:** the existing window target (28 steps, rounded up as the Windows client does, [output spec](outputs.md#34-pl1-time-window-cf2f607661-c-for-the-meaning-h-for-the-unit)), with the path
   `intel-rapl-mmio:0/constraint_0_time_window_us`. The core rounds down and every step lands on the intended code; the read-back is 0.9994 of the written value
   [C, computed for all 28 steps; M for six]; the existing tolerance (max(0.2 s, 15 %)) covers it. No change of the window code.
 - The window steps assume the time unit 1/1024 s (the Windows client assumes it too and does not read it [C, `research/12` 2.1]). The daemon reads the time unit
@@ -113,15 +113,15 @@ When the supervisor restores (exit, unhandled exception, `PrepareForSleep`/`SIGU
 - Before sleep the supervisor restores the snapshot including the MMIO keys (5.2); after the resume it writes again in its first cycle and, on a disabled firmware
   copy, writes `enabled=1` again (4.1) (`supervisor.md` 7).
 - The register survives s2idle unchanged and an enabled limit holds after the resume [M, SB3, three cycles], so no other handling is needed. The RAPL core writes the
-  limit fields it saved at `PM_SUSPEND_PREPARE` back after the resume [C]; the sleep hook signals the daemon and waits 1 s before the kernel suspends
-  (`packaging/system-sleep/surface-power`), so the saved values are the restored firmware values and the write-back changes nothing the daemon would see as foreign
-  [H: a restore that takes longer than 1 s would let the core save the daemon's values; the next cycle overwrites them anyway].
+  limit fields it saved at `PM_SUSPEND_PREPARE` back after the resume [C]; the sleep hook signals the daemon and waits up to 5 s for the pause after restore
+  (`packaging/system-sleep/surface-power`, [supervisor section 7](supervisor.md)). After a confirmed restore the core saves the restored firmware values.
+  If the hook times out, the core may save the daemon's values [H]. The first cycle after resume reapplies the daemon's targets.
 - About 10 s above PL1 after a resume is the normal turbo budget after an idle phase, bounded by PL2 and psys PL2 [M, H for the explanation,
   `kernel-mmio-rapl.md` 5.7]; Windows has the same. Not a fault, not a foreign change.
 
 ## 8. Reading the MMIO copy (B11)
 ### 8.1 Problem [M, C]
-The daemon reads the MMIO copy every 60 s for the report, the status and the warning "the MMIO copy of PL1 is … below the computed …" (`outputs.md` 3.3). It finds the
+The daemon reads the MMIO copy every 60 s for the report, the status and the warning "the MMIO copy of PL1 is … below the computed …" (see [MMIO read-back evidence](../archive/msr-fallback-and-mmio-evidence.md)). It finds the
 address in the PCI config of the host bridge 00:00.0 at offset `0x48`. Without `CAP_SYS_ADMIN` the kernel lets a process read only the first **64 bytes** of a PCI
 config (128 for CardBus) and returns 0 bytes beyond, without an error [C, `drivers/pci/pci-sysfs.c` `pci_read_config`; the same rule in `drivers/pci/proc.c`]. Both
 units allow only `CAP_DAC_OVERRIDE CAP_SYS_RAWIO`, so the read returns 0 bytes and `rapl_copies.mchbar()` returns `None` without a log line [C]; `status.json` shows
@@ -242,7 +242,7 @@ copy under the unit; restore at stop and before sleep; the residual clamp line; 
 ## 14. Open points
 - The clamp on CPUs other than Ice Lake (no effect on parity, 4.2); the clamp bits of the Pro 8/9/10 firmware copies.
 - The 28-step rounding of the SB3 client (4.3) [H].
-- The restore before sleep within the hook's 1 s (7): one s2idle cycle on the SB3 showed the restore and no foreign change after the resume [M, 24.11.2026]; more cycles not run.
+- The initial MMIO validation included one s2idle cycle on the SB3 [M, 24.11.2026]. The current hook waits up to 5 s for pause confirmation ([supervisor](supervisor.md) section 7).
 - Whether MCHBAR is constant for a boot (8.2 B, only if B is built) [H].
 - The first SMF device with 00:04.0 (13.1); the residual clamp (5.2) is settled on the SB3: unload, cold boot and warm restart bring it back [M].
 - The window path on a device whose blob has `CF2F6076/61` (not the SB3).

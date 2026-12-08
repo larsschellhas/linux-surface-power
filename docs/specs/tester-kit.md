@@ -1,17 +1,10 @@
 # Spec: tester kit (one command for a device check)
 
-Version 0.6, 06.12.2026 (0.6: S5 also writes PL2 and the PL1 window, the report names the thermal framework, 6.5, 9.1, 11; 0.5: build steps K1–K6 implemented; where the build differs from the design of 0.4, the text below says what is built).
-**State:** implemented and tested on a simulated machine (`tests/test_kit_run.py`, `test_kit_parts.py`, `test_check_eval.py`, `test_module_guard.py`).
-On the Surface Book 3 without root: the module builds against 7.3.6-1-surface, the replay of `check-eval.py` equals the running daemon's six computed
-limits, and the kit's start up to its last question behaves as described [M, 27.11.2026]. **With root on the Surface Book 3, 27.11.2026 [M]:**
-S1–S5 all passed in one run (S2: package power steady at 11.37 W at the platform limit 25 W; S3: zone equals the register; S4: unchanged; S5: with the
-MMIO PL1 at 8 W the package held 8.07 W, each write changed only its bits, after the unload the register was bit-identical and 12.1 W were back; no
-kernel warning, no new taint). Ctrl+C (idle phase) and SIGKILL (in the load, watchdog) undid everything. SIGKILL during the first write (module loaded): the watchdog unloaded the module within about 4 s and a later
-run's own read of the register showed the firmware value; the leftover markers then locked S5 only, while S3 and S4 passed again. That completes the
-check of 6.2 ("before testers get it"). **Not run on any device:** S4 and S5 on a copy the firmware has switched on (simulation only, 6.2), the
-signing cases A, C and D, builds with clang, distributions other than Ubuntu's family. Wish of the maintainer (25.11. and 27.11.2026): a tester runs one script with `sudo`; it
-does every check the device needs as automatically as possible, runs the tests cleanly, and delivers all the data we need. Markers as in
-`blob-format.md`.
+Version 0.7. The kit ends at S5. Supervised control and beta use their own guides. Version 0.6 extended S5 to PL2 and the PL1 time window and added the thermal framework to the report.
+The kit is implemented and covered by the simulated-machine tests in `tests/test_kit_run.py`, `test_kit_parts.py`,
+`test_check_eval.py`, and `test_module_guard.py`. See section 11 for device validation and the
+[build and validation history](../archive/tester-kit-build-and-validation.md) for all earlier runs and decisions.
+Markers as in `blob-format.md`.
 
 ## 1. What a run does
 1. **Before anything:** only one kit at a time; what an earlier run did not undo is undone first. Preflight (read only), the kernel check (3a), a
@@ -58,8 +51,8 @@ Before anything runs, the kit judges the running kernel (`tools/kernelcheck.py`)
   booted (then it asks for a reboot); or the kernel's name is not a linux-surface release it knows **and** something expected on the device is missing, or
   the device is none of the above. If the answer is yes, the result records it. `--yes` goes on.
 - **No question:** 7.3.5-1 or newer. A newer known release is mentioned in one line; an expected feature that is missing is reported as a finding.
-- The advice says to keep the old kernel installed. On a Pro 9 Intel (`MSHW0343`) it also names the open report about the Type Cover after resume on 7.3.5
-  and 7.3.6 (D12).
+- The advice says to keep the old kernel installed. On a Pro 9 Intel (`MSHW0343`) it still prints the earlier Type Cover report about resume on 7.3.5
+  and 7.3.6. D12 in the [plan](../plan.md) records its closure without a change.
 - The newest known release is a constant (7.3.6-1), raised by hand: the kit fetches nothing.
 
 ## 4. Findings that shaped the design
@@ -84,17 +77,8 @@ Consequences (0.3 follows the table of section 8):
 is always `insmod` and the kernel's log line.
 
 ### 4.2 What 0.2 did not deliver [C]; all addressed in 0.3
-- Only PL1/PL2 are shown. PL4, PL3, psys, their windows and the raw registers are missing, so the firmware state (procedure step 10) is incomplete.
-- Nothing watches the limits during the run. The two Pro 10 runs of #3, with and without the tester's own PL4 service, agree in every reported value.
-- The dry-run keeps `state`, `pl_path` and the invalid inputs. The input values and computed outputs are thrown away, so measurement against expectation
-  (step 11) is impossible.
-- With the kernel attributes, EC values are not printed, and the report calls the inputs "provided" because the attributes exist, not because a value was read.
-- The zone comparison leaves out the time window and the energy counter.
-- The module test runs next to thermald. With an MMIO zone, thermald 2.5.6 in adaptive mode writes `enabled=0` to the MSR copy at its start
-  (`../knowledge/rapl-power-limits.md` 6) [C]; whether a running thermald reacts to a zone that appears is [H]. Test plan rule KM-13 stops it.
-- The kernel's MSR and machine-check lines come from `dmesg`, whose older lines can be gone: two lines of the run of 11:47 on the SB3 were missing from the
-  run of 11:52 in the same boot [M]; that the ring buffer had dropped them is [H]. The journal of the current boot is the better source (matters for F10).
-- No load: no report says which limit is actually in force on the device.
+
+See the [original findings](../archive/tester-kit-build-and-validation.md) for the comparison with the early kit.
 
 ## 5. Design: principles
 1. **One command, the same for everyone:** `sudo ./scripts/surface-power-check`. No options needed.
@@ -118,7 +102,8 @@ is always `insmod` and the kernel's log line.
 | S3 module read only | `allow_write=0`: zone against register (PL1, PL2, enable, window), energy counter runs, unload bit-identical | loads a kernel module | 1–2 min | module table item 3, KM-A1, KM-A6 |
 | S4 write permission, no write | `allow_write=1`, nothing written, unload bit-identical | module that may write | seconds | KM-A9 |
 | S5 first write | lowers the MMIO PL1 below the limit in force, and PL2 and the PL1 window with it, repeats the load, measures, unloads (restores), repeats the check | writes power limits and the window | ~5 min | module table item 5, KM-A8 |
-| later | suspend cycle (L8, D5); control run of the daemon (R7) | writes | – | designed after S5 has run on two devices |
+
+Suspend and daemon control are covered by the separate [supervised control test](../control-test.md).
 
 Device-specific extras (for example the fan 2 test of D7) can plug in as further stages with the same rules (none is built).
 
@@ -154,10 +139,8 @@ device, S3–S5 on every Intel device with a profile. Within one run:
   **Limit of this check:** the SB3's firmware leaves the MMIO copy disabled, so S4 and S5 on an enabled copy (Pro 7+, 8, 9, 10) run for the first time on
   a tester's machine. S4 exists for this: it writes nothing, and against a changed register there are two guards, the module's refusal of the core's
   clean-up writes and its restore at unload [C].
-- **Not part of the chain:** the control run of the daemon. It sets the blob's limits, which can be higher than the firmware's, unlike every kit stage. Its
-  gate is designed with the stage [proposal: S5 passed on the machine, the safety suite B7 passed for the profile, its own consent; no per-tester release].
-  **Maintainer, 28.11.2026:** outside the kit, a supervised control test by hand (`../control-test.md`) is open now to devices in the module's table
-  whose module stages passed, before B7 exists.
+- **Supervised control:** the [control test](../control-test.md) has its own entry criteria. The daemon can set limits
+  above the firmware values there. The beta follows the [separate beta criteria](../beta.md#who).
 
 ### 6.3 What the tester sees
 - **Console** (`tools/kit/term.py`, 27.11.2026): a heading per part, the machine's properties as aligned rows, text wrapped to the terminal (at most 96
@@ -350,27 +333,20 @@ for kernel attributes "provided" because the attribute exists; the values are in
 What the kit cannot deliver: a comparison with Windows on the same device (R7), the driver proof (step 8), and anything a stage that was skipped would show.
 
 ## 10. Decisions of the maintainer (27.11.2026)
-| ID | Question | Decision |
-|---|---|---|
-| E1 | Signing: may the kit help enrol a key (8), changing decision 2 of 25.11.2026 ("no new MOK is enrolled")? | Yes, as proposed: case A needs no key; the setup is a separate command that the tester runs. Before it is built: the key restriction is checked |
-| E2 | May the kit stop the writers for the measurement and start them again (6.4)? | Yes, asked once, with the watchdog of 7 |
-| E3 | Who releases the module and write stages? | **Not the maintainer per device:** the unlock chain (6.2), with what is known about the model and a disclaimer (6.3). Replaces the proposed release table and release order |
-| E4 | Computed limits and sensor values in the public result (9.1)? | Yes |
 
-E1, E2 and E4 were accepted with the concept as a whole ("grundsätzlich klingt das gut"), E3 was changed. Decisions of 25.11.2026 that stay: module test
-on every Intel device with a profile (the platform type per profile is in `check.PLATFORM`, a test keeps it complete), the debug device module loaded for
-the run and unloaded again, one issue per model.
+The stage unlock rules in section 6 and the signing setup in section 8 implement the
+[maintainer's decisions E1–E4](../archive/tester-kit-build-and-validation.md#10-decisions-of-the-maintainer-27112026).
+Section 6.5 records the later change to S5.
 
 ## 11. Build state
-| Step | Content | State (27.11.2026) |
-|---|---|---|
-| K1 | S0/S1: full snapshot, signing cases, unsigned load in case A, JSON result, privacy check, disclaimer and consent | built; tests on fakes |
-| K2 | `scripts/check-eval.py` | built; tests on fakes; replay equal to the SB3 daemon's limits [M] |
-| K3 | undo stack with services, watchdog, watch | built; watchdog tested with a real shell and a killed process, not with systemd as root |
-| K4 | S2: load, samples, abort | built; run on the SB3: steady plateau at the platform limit, peak 25 W package [M]; whether the load reaches the limits of other devices is [H] |
-| K5 | S3, S4, unlock chain, markers, `kit-evidence.toml`, KM-A5 test | built; S3, S4 passed on the SB3 [M] |
-| K6 | S5 | built; passed on the SB3 (disabled copy) and, as PL1 only, on a Pro 8 and a Pro 10 (enabled copies) [M]. **Changed 06.12.2026** (PL2 and window). **Whole chain passed on the SB3 07.12.2026 10:01 [M]** (S5: all four writes, 8.92 W at 9 W, restore bit-identical, 14.32 W again); testers may get it (6.2) |
-| – | **SB3 run of the whole chain** (6.2, with killed kit and leftover marker) | passed 27.11.2026, steps A–G [M] (`kit-sb3-test/TESTPLAN.md` in the working folder) |
-| K7 | signing setup and removal (8) | built 27.11.2026; certificates tested with real `openssl`, `mokutil` simulated; **one complete cycle on the SB3 passed** 27.11.2026 (own key: enrol, module accepted, remove; 8); the other paths in simulation only |
 
-Testers get K1–K4 as soon as they pass on the SB3. They get S4 and S5 once the check of 6.2 ("before testers get it") has passed.
+- **SB3 15", firmware-disabled MMIO copy [M]:** the complete current sequence passed on 07.12.2026 at 10:01.
+  The four S5 writes lowered PL1, PL2 and the window before enabling the copy. The package held 8.92 W at 9 W,
+  the register was restored bit-identically, and package power returned to 14.32 W.
+  Local evidence: `raw/arbeitsordner/kit-sb3-test/surface-power-check-surface-book-3-20261207-1001-full.md`.
+- **Pro 8 and Pro 10, firmware-enabled copies [M]:** the earlier PL1-only S5 passed. D13 tracks the requests for
+  the new PL2 and window sequence on those devices.
+- **Signing K7 [M]:** one setup and removal cycle using the kit's own key passed on the SB3 (section 8).
+  Other signing and build cases have the coverage recorded in the archive.
+- **Recovery [M]:** the earlier SB3 run verified Ctrl+C, SIGKILL during load and SIGKILL during the first write.
+  The detailed watchdog and marker results are in the [validation history](../archive/tester-kit-build-and-validation.md).

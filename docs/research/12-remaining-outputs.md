@@ -254,8 +254,9 @@ stated. No other power tool (thermald, tuned, TLP) may run. AC power, battery ab
 5. **Daemon in control mode,** short and watched: `sudo surface-powerd --control` for 5 minutes at idle, then with a CPU load. Watch
    `sensors` (skin, CPU), `fan1_input`, `cat /sys/class/powercap/intel-rapl:0/constraint_0_*`. Expected in the status file: PL1/PL2/psys
    written, the PL1 window 28 s (slider 3-6) or 1/8/32 s, `A79674B4/509` sent once with 0.0, `0B7B5350/70` "SAM TMP 0x1b (cdev)" (one request while on battery, check the journal line), `110DF2A4/3` "not needed".
-   Stop with Ctrl-C or `systemctl stop`: the powercap values, the window, the cpufreq caps and the neutral fan and offset frames are restored
-   (log line "firmware values restored"); if the process was killed, run `surface-power-reset`. Last resort: reboot.
+   Stop with Ctrl-C or `systemctl stop`. Check the attempted restoration of the powercap values, window, cpufreq caps and neutral fan
+   and offset frames using the [restore verification](../control-test.md#verify-restoration). If a manually started process was killed,
+   run `surface-power-reset` and check its result. Reboot if restoration fails or cannot be verified.
 6. **Report:** the report text, `status.json` from step 5, the journal, and whether the fan or temperatures behaved differently from the
    dry run. The effect of the TMP `0x24` request and of the fan frames on the EC is unknown: say if the status shows request failures.
 - **Known gap:** `I_CPU_TEMP_AVG` is the package temperature as the Windows client reads it, one sample without averaging [C] (DV-7) and `I_AMBIENT_AI` is not provided (reaches no output in any blob that reads it, `09-newer-blobs.md` section 6).

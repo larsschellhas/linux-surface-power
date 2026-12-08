@@ -11,7 +11,7 @@ results where Linux can.
 
 ```mermaid
 flowchart TB
-    BLOB[("SMF blob from the firmware<br/>one per device")]
+    BLOB[("SMF blob from the firmware<br/>device-specific")]
     BLOB --> CORE
     BLOB --> ENG
     subgraph WIN["Windows"]
@@ -22,7 +22,7 @@ flowchart TB
     subgraph LIN["Linux: surface-powerd"]
         direction LR
         IN["input adapters<br/>hwmon, power_supply, SSAM,<br/>DRM, USB, NVML"] --> ENG["engine<br/>same block semantics"]
-        ENG --> SUP["supervisor"] --> OUT["output stage<br/>powercap, MSR"]
+        ENG --> SUP["supervisor"] --> OUT["output stage<br/>powercap, MSR, SSAM, frequency caps"]
     end
 ```
 
@@ -35,7 +35,8 @@ flowchart TB
         I["input adapters<br/>read sources, convert to blob units,<br/>mark invalid values"] --> E["engine<br/>runs the blob's instances and stages"]
         E --> S{"supervisor<br/>emergency rules,<br/>foreign changes"}
         S -->|control| O["output stage<br/>clamp → write → read back"]
-        S -->|dry-run, emergency| N["nothing written<br/>(firmware values)"]
+        S -->|"emergency entered from control"| R["lower limits as needed"]
+        S -->|"dry-run or emergency entered from dry-run"| N["preview only"]
         E --> M["monitor<br/>journal · status.json · time series"]
     end
 ```
@@ -44,21 +45,21 @@ flowchart TB
 
 ```mermaid
 stateDiagram-v2
-    [*] --> dry_run: default, untested device,<br/>or an input of a written limit is missing
-    [*] --> control: --control on a device<br/>with every input available
-    control --> emergency: skin ≥ 60 °C, CPU ≥ 105 °C<br/>or core inputs lost for 60 s
+    [*] --> dry_run: untested profile or control checks block writes
+    [*] --> control: tested profile or explicit control, with checks passed
+    control --> emergency: thermal or input-loss rule
     emergency --> control: recovered
     control --> yielded: three foreign changes in 60 s
     control --> paused: suspend
     paused --> control: resume (engine reset)
     dry_run --> emergency: same rules, nothing written
     emergency --> dry_run: recovered
-    note right of emergency: firmware values are written back,<br/>the engine keeps running
+    note right of emergency: from control the daemon can lower limits,<br/>from dry-run it previews only
 ```
 
 ## Where each value comes from and goes
 
-The blob reads *input channels* and writes *output channels*, both named `interface GUID / channel`. Every device page lists them.
+The blob reads *input channels* and writes *output channels*, both named `interface GUID / channel`. See the [SMF channel guide](knowledge/smf-channels.md) for how to trace a channel through a blob and its Linux route.
 
 ```mermaid
 flowchart LR
@@ -76,13 +77,13 @@ flowchart LR
     end
     inputs --> BL(["SMF blob"]) --> outputs
     LIM -->|Intel| RAPL["powercap / MSR<br/>written"]
-    TH -.->|"candidate"| FREQ["cpufreq / GPU frequency caps"]
-    FAN -.->|"not analysed"| EC["EC through SAM"]
+    TH -->|"where mapped"| FREQ["CPU / GPU frequency caps"]
+    FAN -->|"where mapped"| EC["kernel policies / SSAM requests"]
 ```
 
 - **Intel devices:** the power limits are written through powercap (PL1, PL2, psys) and optionally PL4 and PL3.
 - **AMD and Snapdragon devices:** Linux has no write path for the power limits yet. On the Snapdragon models the blob regulates mainly
-  through thermal throttle requests, for which cpufreq caps are the Linux candidate.
+  through thermal throttle requests. The [output spec](specs/outputs.md) describes the available frequency-cap mappings and their limits.
 - Everything without a Linux path is computed and logged, so the values can be compared with Windows.
 
 ## Map
@@ -93,6 +94,7 @@ flowchart LR
 | [`knowledge/`](knowledge/README.md) | established facts and known traps with evidence: the two copies of PL1/PL2, the kernel's RAPL core, test practice on the reference device |
 | [`devices/`](devices/README.md) | one page per Surface: blob, inputs, outputs, block types, where Linux gets or puts each value (generated) |
 | [`research/`](research/README.md) | findings: SB3 root cause, Windows measurements, SMF architecture, device survey, Linux interfaces, field tests, newer blobs |
+| [`archive/`](archive/README.md) | completed work, previous decisions and status snapshots |
 | [`requirements/`](requirements/README.md) | requirements, acceptance criteria, architecture, ideas |
 | [`specs/`](specs/README.md) | technical specifications the code implements: blob format, engine, controller, inputs, outputs, supervisor, monitoring, tools, deviations |
 

@@ -1,6 +1,6 @@
 # Spec: tools
 
-Version 0.2, 06.12.2026 (0.2: load for the control run). Implements FR-B9, FR-M6, FR-M7. Tests: AC-B2, AC-B3, AC-E9, AC-M2. Markers as in `blob-format.md`.
+Version 0.3, 07.12.2026 (0.3: current tester workflow and S5 references; 0.2: load for the control run). Implements FR-B9, FR-M6, FR-M7. Tests: AC-B2, AC-B3, AC-E9, AC-M2. Markers as in `blob-format.md`.
 All tools run without root, except reading EC data for the report.
 
 ## 1. `surface-power-blob`
@@ -56,7 +56,7 @@ The tester kit (`tester-kit.md`) runs this report as one part of its snapshot.
 
 ## Tester kit and its evaluation
 - `scripts/surface-power-check` (`tools/check.py`, `tools/kit/`): the staged device check, spec `tester-kit.md`. Not read only: it pauses services,
-  loads a test module and, in its last stage, lowers the MMIO PL1 for a few minutes, as the spec says.
+  loads a test module and, in its last stage, lowers PL1 and can lower PL2 and shorten the PL1 window. See the [S5 rules](tester-kit.md#65-s5-in-detail).
 - `scripts/check-eval.py FILE | --issue N` (`tools/check_eval.py`, no root): from a result of the kit (JSON block, treated as data) the skeleton of the
   evaluation along the procedure of `CLAUDE.md`: stages, profile, the blob found by its hash in the local corpus (else it stops there), firmware state,
   changes seen, the tester's computed limits against our replay, the blob's limits per slider state, the module comparison recomputed from the raw
@@ -83,18 +83,18 @@ device's blob has `0B7B5350/201` (`python3 -m surface_power.tools.dgpu_output`; 
   installer and `scripts/thermal-action-test.py` call `systemctl reset-failed` before they restart it.
 
 ## Load for the control run (plan L9 b, 06.12.2026)
-`scripts/control-load.py` (`tools/control_load.py`), without root, while the daemon is in `control`; refuses otherwise. 10 minutes by default,
-the minimum of `../beta.md`. CPU: the tester kit's load (`tools/kit/load.py`, one SHA-512 process per CPU). dGPU: only where the running
+`scripts/control-load.py` (`tools/control_load.py`), without root, while the daemon is in `control`; refuses otherwise. 10 minutes by default. The [beta guide](../beta.md#who) specifies the complete entry criteria. CPU: the tester kit's load (`tools/kit/load.py`, one SHA-512 process per CPU). dGPU: only where the running
 daemon's blob writes `0B7B5350/201` (from its status file, as `dgpu_output` decides for the installers), as the ffmpeg CUDA + NVENC load of
 `knowledge/sb3-test-practice.md` on the NVIDIA GPU, ended by `-t` and by the parent's death signal. Where the GPU part is required but cannot
 run (no NVIDIA GPU, no ffmpeg, or an ffmpeg without `hevc_nvenc`, `hwupload_cuda` and `bilateral_cuda`), nothing starts: it names what is
 missing, the install command of the distribution family (`/etc/os-release`: Debian/Ubuntu, Fedora, Arch, SUSE) and asks to start again
 (exit 3; `--cpu-only` runs anyway, and the run does not count; maintainer, 06.12.2026). If ffmpeg ends early during the run, the CPU load
 goes on, the result says the run does not count, and a hint follows. Stops when the daemon
-leaves `control`, its status file is gone for 10 s, or the CPU package stays at 105 °C or more for 15 s. Writes `control-load-<time>.json`
+leaves `control`, its status file is gone for 10 s, or the CPU package stays at 105 °C or more for 15 s. Schedule suspend after the load finishes. Writes `control-load-<time>.json`
 (times, parts, samples every 2 s: daemon state, highest skin sensor 5xx/6xx, CPU package, dGPU power and cap, AC). Tests
 `tests/test_control_load.py`. Tried on the SB3 15" 06.12.2026 for 18 s: GPU part ran (dGPU 50.4 W, cap 1410 MHz), daemon in control, nothing
-left running afterwards [M]; with ffmpeg hidden from `PATH` it refused with the `apt` hint and started nothing [M]; a full 10-minute run not yet.
+left running afterwards [M]. With ffmpeg hidden from `PATH` it refused with the `apt` hint and started nothing [M].
+A second run recorded 601 s under load and `counts_for_beta: true` [M]. Local source: `raw/arbeitsordner/langzeit/2026-12-07-material/control-load-20261206-190628.json`. The other beta entry conditions are tracked separately in L9.
 
 ## Safety suite (plan B7, gate R6)
 `python3 -I scripts/safety-sim.py [--profile NAME ...] [--only open,loop,daemon] [--quick] [--jobs N] [--out FILE] [--fresh]
@@ -137,3 +137,15 @@ device blobs: write it to a git-ignored place (`docs/research/raw/`).
 - **Limits of the suite:** the fake machine provides every Linux source the daemon knows, so a missing kernel node (DV-10) is not
   seen here; the firmware values are those of the Pro 10 and Pro 9 testers, for other devices the Pro 9's [H]; the plant is the
   SB3's model with ranges per device family (Surface Pro from tester load tests; the others wide) [H]; fan and charging effects and the dGPU's heat are not modelled; NVML is a fake (steady power and temperature, can fail) behind the daemon's idle gate, only for blobs that read the dGPU's power or temperature.
+
+## Generated device, blob and channel references
+
+Run `python3 -I scripts/device-docs.py [CORPUS]` with the full local corpus. It writes the reference pages in
+`docs/devices/` and refreshes the marked table in the root README. From a separate worktree, pass the path to the
+original checkout’s `docs/research/raw/tools/fw` as `CORPUS`. With `--out DIRECTORY`, the generator writes only
+the reference files in that directory unless `--readme FILE` is also specified.
+
+Device pages describe the configured Linux mappings. The [blob pages](../devices/blobs/README.md) describe
+individual configurations and static graph dependencies. The [channel index](../devices/channels.md) collects
+inputs and outputs across models. Tester measurements, Secure Boot and rollout gates are maintained in the
+[project plan](../plan.md#5-rollout-matrix-per-device).

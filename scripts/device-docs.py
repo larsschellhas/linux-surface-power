@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the per-device pages in docs/devices/ from the local blob corpus.
+"""Generate the device, blob and channel references from the local blob corpus.
 
 The blobs are Microsoft content and are not part of the repository; the pages describe only which channels a blob reads
 and writes, which block types it uses, and where Linux gets or puts each value.
-Usage: python3 -I scripts/device-docs.py [FOLDER] [--out docs/devices]
+Usage: python3 -I scripts/device-docs.py [FOLDER] [--out docs/devices] [--readme README.md]
 FOLDER defaults to docs/research/raw/tools/fw (git-ignored), one sub-folder per driver package with the blobs below it.
 """
 import argparse
@@ -11,51 +11,51 @@ import glob
 import hashlib
 import os
 import sys
-import tomllib
 from collections import Counter, defaultdict
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
 from surface_power.adapters import fan, notneeded  # noqa: E402
-from surface_power.engine.graph import build_graph, outputs_reached_by  # noqa: E402
+from surface_power.engine.graph import Graph, build_graph, outputs_reached_by  # noqa: E402
 from surface_power.engine.registry import INTERNAL_NODE  # noqa: E402
 from surface_power.loader import container, parser  # noqa: E402
 from surface_power.loader.errors import BlobError  # noqa: E402
 from surface_power.loader.model import ChannelRef  # noqa: E402
+from surface_power.supervisor import Profile, load_profiles  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 DEFAULT = os.path.join(ROOT, "docs", "research", "raw", "tools", "fw")
-AS_OF = "23.11.2026"
 
-# Package folder -> (page name, title, profile file or None, controller variant). Variants: docs/research/09-newer-blobs.md 3.
+# Package folder -> (page name, title, profile file or None).
 # Platform: Intel unless listed in PLATFORM.
 DEVICES = {
     "sb3": None,  # split by blob size below
-    "pro7p": ("surface-pro-7-plus", "Surface Pro 7+", "surface-pro-7-plus.toml", "direct"),
-    "pro8": ("surface-pro-8", "Surface Pro 8", "surface-pro-8.toml", "classic"),
-    "pro9": ("surface-pro-9-intel", "Surface Pro 9 (Intel)", "surface-pro-9.toml", "direct"),
-    "pro9_5g": ("surface-pro-9-5g", "Surface Pro 9 5G (arm64)", None, "direct"),
-    "pro10": ("surface-pro-10", "Surface Pro 10 for Business", "surface-pro-10.toml", "direct"),
-    "pro10_5g": ("surface-pro-10-5g", "Surface Pro 10 5G for Business", "surface-pro-10-5g.toml", "direct"),
-    "pro11_intel": ("surface-pro-11-intel", "Surface Pro 11 (Intel)", "surface-pro-11-intel.toml", "direct"),
-    "pro11_snap": ("surface-pro-11-snapdragon", "Surface Pro 11 (Snapdragon, arm64)", None, "direct"),
-    "pro12_1": ("surface-pro-12-1st-edition", "Surface Pro 12\" 1st Edition (arm64)", None, "direct"),
-    "lap3_amd": ("surface-laptop-3-amd", "Surface Laptop 3 (AMD)", "surface-laptop-3-amd.toml", "classic"),
-    "lap4_amd": ("surface-laptop-4-amd", "Surface Laptop 4 (AMD)", "surface-laptop-4-amd.toml", "classic"),
-    "lap4_intel": ("surface-laptop-4-intel", "Surface Laptop 4 (Intel)", "surface-laptop-4-intel.toml", "direct"),
-    "lap5": ("surface-laptop-5", "Surface Laptop 5", "surface-laptop-5.toml", "direct"),
-    "lap6": ("surface-laptop-6", "Surface Laptop 6 for Business", "surface-laptop-6.toml", "direct"),
-    "lap7_intel": ("surface-laptop-7-intel", "Surface Laptop 7 (Intel)", "surface-laptop-7-intel.toml", "direct"),
-    "lap7_5g_intel": ("surface-laptop-7-5g", "Surface Laptop 7 5G for Business", "surface-laptop-7-5g.toml", "direct"),
-    "lap7_snap": ("surface-laptop-7-snapdragon", "Surface Laptop 7 (Snapdragon, arm64)", None, "direct"),
-    "lap13_1_snap": ("surface-laptop-13", "Surface Laptop 13\" (arm64)", None, "direct"),
-    "lapgo1": ("surface-laptop-go", "Surface Laptop Go", "surface-laptop-go.toml", "classic"),
-    "lapgo2": ("surface-laptop-go-2", "Surface Laptop Go 2", "surface-laptop-go-2.toml", "direct"),
-    "lapgo3": ("surface-laptop-go-3", "Surface Laptop Go 3", "surface-laptop-go-3.toml", "direct"),
-    "go3": ("surface-go-3", "Surface Go 3", "surface-go-3.toml", "classic"),
-    "go4": ("surface-go-4", "Surface Go 4", "surface-go-4.toml", "direct"),
-    "ls1": ("surface-laptop-studio", "Surface Laptop Studio", "surface-laptop-studio.toml", "classic"),
-    "ls2": ("surface-laptop-studio-2", "Surface Laptop Studio 2", "surface-laptop-studio-2.toml", "direct"),
+    "pro7p": ("surface-pro-7-plus", "Surface Pro 7+", "surface-pro-7-plus.toml"),
+    "pro8": ("surface-pro-8", "Surface Pro 8", "surface-pro-8.toml"),
+    "pro9": ("surface-pro-9-intel", "Surface Pro 9 (Intel)", "surface-pro-9.toml"),
+    "pro9_5g": ("surface-pro-9-5g", "Surface Pro 9 5G (arm64)", None),
+    "pro10": ("surface-pro-10", "Surface Pro 10 for Business", "surface-pro-10.toml"),
+    "pro10_5g": ("surface-pro-10-5g", "Surface Pro 10 5G for Business", "surface-pro-10-5g.toml"),
+    "pro11_intel": ("surface-pro-11-intel", "Surface Pro 11 (Intel)", "surface-pro-11-intel.toml"),
+    "pro11_snap": ("surface-pro-11-snapdragon", "Surface Pro 11 (Snapdragon, arm64)", None),
+    "pro12_1": ("surface-pro-12-1st-edition", "Surface Pro 12\" 1st Edition (arm64)", None),
+    "lap3_amd": ("surface-laptop-3-amd", "Surface Laptop 3 (AMD)", "surface-laptop-3-amd.toml"),
+    "lap4_amd": ("surface-laptop-4-amd", "Surface Laptop 4 (AMD)", "surface-laptop-4-amd.toml"),
+    "lap4_intel": ("surface-laptop-4-intel", "Surface Laptop 4 (Intel)", "surface-laptop-4-intel.toml"),
+    "lap5": ("surface-laptop-5", "Surface Laptop 5", "surface-laptop-5.toml"),
+    "lap6": ("surface-laptop-6", "Surface Laptop 6 for Business", "surface-laptop-6.toml"),
+    "lap7_intel": ("surface-laptop-7-intel", "Surface Laptop 7 (Intel)", "surface-laptop-7-intel.toml"),
+    "lap7_5g_intel": ("surface-laptop-7-5g", "Surface Laptop 7 5G for Business", "surface-laptop-7-5g.toml"),
+    "lap7_snap": ("surface-laptop-7-snapdragon", "Surface Laptop 7 (Snapdragon, arm64)", None),
+    "lap13_1_snap": ("surface-laptop-13", "Surface Laptop 13\" (arm64)", None),
+    "lapgo1": ("surface-laptop-go", "Surface Laptop Go", "surface-laptop-go.toml"),
+    "lapgo2": ("surface-laptop-go-2", "Surface Laptop Go 2", "surface-laptop-go-2.toml"),
+    "lapgo3": ("surface-laptop-go-3", "Surface Laptop Go 3", "surface-laptop-go-3.toml"),
+    "go3": ("surface-go-3", "Surface Go 3", "surface-go-3.toml"),
+    "go4": ("surface-go-4", "Surface Go 4", "surface-go-4.toml"),
+    "ls1": ("surface-laptop-studio", "Surface Laptop Studio", "surface-laptop-studio.toml"),
+    "ls2": ("surface-laptop-studio-2", "Surface Laptop Studio 2", "surface-laptop-studio-2.toml"),
 }
 PLATFORM = {"lap3_amd": "amd", "lap4_amd": "amd", "pro9_5g": "arm64", "pro11_snap": "arm64", "pro12_1": "arm64",
             "lap7_snap": "arm64", "lap13_1_snap": "arm64"}
@@ -267,47 +267,25 @@ def load(path):
     return dec, parsed, data
 
 
-def profile_outputs(profile: str | None) -> set[int]:
-    """Optional limit channels a device profile switches on (PL3 59 with pl3 = true, dGPU stand-in 201)."""
-    if not profile:
-        return set()
-    with open(os.path.join(ROOT, "src", "surface_power", "profiles", profile), "rb") as f:
-        o = tomllib.load(f).get("outputs", {})
-    return ({201} if o.get("dgpu_clock_cap") else set()) | ({59} if o.get("pl3") is True else set())
-
-
-def profile_fan_profiles(profile: str | None) -> int:
-    """Fans the kernel sends the fan profile to, per device profile (`outputs.kernel_fan_profiles`, default 1)."""
-    if not profile:
-        return 1
-    with open(os.path.join(ROOT, "src", "surface_power", "profiles", profile), "rb") as f:
-        return int(tomllib.load(f).get("outputs", {}).get("kernel_fan_profiles", 1))
-
-
-def profile_disabled(profile: str | None) -> set[int]:
-    """Limit channels a device profile switches off (pl4 = false, pl3 = false)."""
-    if not profile:
-        return set()
-    with open(os.path.join(ROOT, "src", "surface_power", "profiles", profile), "rb") as f:
-        o = tomllib.load(f).get("outputs", {})
-    return {c for c, k in ((53, "pl4"), (59, "pl3")) if o.get(k) is False}
-
-
 def mermaid_label(items: list[str], per_line: int = 3) -> str:
     rows = ["; ".join(items[i:i + per_line]) for i in range(0, len(items), per_line)]
     return "<br/>".join(rows)
 
 
-def device_page(key, title, profile, variant, blobs, platform="intel") -> tuple[str, dict]:
+def device_page(key, title, profile: Profile | None, blobs, platform="intel") -> tuple[str, dict]:
     ec = key in EC_PAGES
+    variant = profile.variant if profile else "direct"
     ins, outs, blocks, reach, ranges = {}, {}, Counter(), defaultdict(set), {}
     reach_any = defaultdict(set)
     rows = []
+    blob_graphs = []
     for path in blobs:
         dec, parsed, data = load(path)
         graph = build_graph(parsed, variant)
-        rows.append((os.path.basename(path), dec.form, len(parsed.algorithms),
-                     hashlib.sha256(dec.text.encode()).hexdigest()[:16], graph.usable_for_control))
+        filename = os.path.basename(path)
+        digest = hashlib.sha256(dec.text.encode()).hexdigest()[:16]
+        rows.append((filename, dec.form, len(parsed.algorithms), digest, graph.usable_for_control))
+        blob_graphs.append((digest, filename, graph))
         for b in graph.blocks:
             blocks[b.kind] += 1
         for r in graph.inputs:
@@ -327,21 +305,30 @@ def device_page(key, title, profile, variant, blobs, platform="intel") -> tuple[
         return ", ".join(names.get(c, str(c)) for c in sorted(chs) if c in names)
 
     L = [f"# {title}", "",
-         f"Generated by `scripts/device-docs.py` from the local blob corpus, as of {AS_OF}. Status of the Linux side: "
+         "Generated by `scripts/device-docs.py` from the local blob corpus. Status of the Linux side: "
          f"[`../specs/inputs.md`](../specs/inputs.md), [`../specs/outputs.md`](../specs/outputs.md). Nothing on this page "
          f"is verified on the device unless it says so.", "",
          "## Blob", "",
          "| File | Form | Lines | SHA-256 (text, first 16) | Engine runs it |", "|---|---|---|---|---|"]
     for f, form, n, sha, ok in rows:
-        L.append(f"| {f} | {form} | {n} | `{sha}` | {'✓' if ok else '–'} |")
+        L.append(f"| [{f}](blobs/{sha}.md) | {form} | {n} | `{sha}` | {'✓' if ok else '–'} |")
     L += ["", f"- **Platform:** {PLATFORM_NAMES[platform]}",
-          f"- **Controller variant:** `{variant}`" + (f" (profile `{profile}`)" if profile else " (no profile: default)"),
+          f"- **Controller variant:** `{variant}`" + (f" (profile `{profile.file}`)" if profile else " (no profile: default)"),
           "- **Block types:** " + ", ".join(f"{k} ({v})" for k, v in sorted(blocks.items())), ""]
 
-    enabled = profile_outputs(profile)
-    kfp = profile_fan_profiles(profile)
-
-    disabled = profile_disabled(profile)
+    enabled = set()
+    disabled = set()
+    kfp = 1
+    if profile:
+        if profile.dgpu_clock_cap:
+            enabled.add(201)
+        if profile.pl3 is True:
+            enabled.add(59)
+        if profile.pl3 is False:
+            disabled.add(59)
+        if profile.pl4 is False:
+            disabled.add(53)
+        kfp = profile.kernel_fan_profiles
 
     def out_status(r):
         st = output_info(r, platform, ec, kfp)[3]
@@ -429,33 +416,118 @@ def device_page(key, title, profile, variant, blobs, platform="intel") -> tuple[
          f"| Outputs written by Linux | {written_n} of {len(outs)}"
          + (f"; not needed on Linux: {', '.join(f'`{g}/{c}`' for g, c in not_needed)}" if not_needed else "")
          + (f" (not written: {', '.join(f'`{g}/{c}`' for g, c in missing_out)})" if missing_out else "") + " |",
-         f"| Ready for control | {'yes' if ready else 'no: dry-run only'} |", ""]
+         f"| Static adapter coverage complete | {'yes' if ready else 'no'} |", "",
+         "Hardware validation and rollout gates are tracked in the [project plan](../plan.md#5-rollout-matrix-per-device).", ""]
     i = L.index("## Inputs")
     L[i:i] = R
-    summary = {"title": title, "written_n": written_n, "not_needed_n": len(not_needed), "ready": ready, "missing_out": missing_out, "blobs": len(rows), "inputs": len(ins), "outputs": len(outs), "blocking": blocking,
-               "written": sorted(c for g, c in outs if g == LIMITS and c in WRITTEN) if platform == "intel" else [],
-               "platform": platform, "outs": outs, "groups_in": groups_in}
+    status = "tested" if profile and profile.tested else "present" if profile else "none"
+    summary = {"title": title, "variant": variant, "profile": status,
+               "blob_graphs": blob_graphs, "ins": ins, "outs": outs, "platform": platform,
+               "blobs": len(rows), "written_n": written_n, "not_needed_n": len(not_needed), "outputs": len(outs)}
     return "\n".join(L), summary
 
 
-def catalogue(all_outs: dict) -> list[str]:
-    L = ["## All outputs in the corpus", "",
-         "Which interface each output belongs to and what Linux does with it on an Intel device (on AMD and Snapdragon "
-         "devices Linux has no path for the power limits yet). \"Devices\" counts the driver packages whose blobs write it.", "",
-         "| Channel | Interface | Microsoft name | Meaning | Linux | Status | Devices |", "|---|---|---|---|---|---|---|"]
-    for k in sorted(all_outs):
-        r = all_outs[k][0]
-        ms, what, tgt, st = output_info(r)
-        L.append(f"| {name(r)} | {INTERFACES.get(k[0], '?')} | {ms or '–'} | {what} | {tgt} | {STATUS_OUT[st]} | "
-                 f"{len(all_outs[k])} |")
-    return L + [""]
+def blob_reference(digest: str, uses: list[tuple[str, str, str, Graph]]) -> str:
+    """Describe the graph structure once per decoded configuration."""
+    graph = uses[0][3]
+    counts = Counter(block.kind for block in graph.blocks)
+    affected = {ref: set() for ref in graph.outputs}
+    for ref in graph.inputs:
+        for output in outputs_reached_by(ref, graph.parsed.algorithms):
+            if output in affected:
+                affected[output].add(ref)
+
+    lines = [f"# {uses[0][2]}", "",
+             "Generated from the decoded SMF graph. Connections show where an input can influence an output. "
+             "See the device page for Linux adapter coverage and the "
+             "[rollout matrix](../../plan.md#5-rollout-matrix-per-device) for hardware validation.", "",
+             f"- **Decoded text SHA-256 (first 16):** `{digest}`",
+             f"- **Algorithm lines:** {len(graph.parsed.algorithms)}",
+             "- **Runnable blocks:** " + ", ".join(f"{kind} ({count})" for kind, count in sorted(counts.items())),
+             "", "## Devices and engine variants", "",
+             "| Device | Package file | Variant | Engine graph usable |", "|---|---|---|---|"]
+    for page, title, filename, device_graph in uses:
+        lines.append(f"| [{title}](../{page}.md) | `{filename}` | `{device_graph.variant}` | "
+                     f"{'yes' if device_graph.usable_for_control else 'no'} |")
+    if graph.controllers:
+        lines += ["", "## Controllers", "", "| Controller | Instance | Block | Device outputs affected |", "|---|---|---|---|"]
+        for controller in graph.controllers:
+            outputs = set()
+            for ref in controller.line.outputs:
+                if ref in graph.outputs:
+                    outputs.add(ref)
+                outputs.update(outputs_reached_by(ref, graph.parsed.algorithms))
+            targets = ", ".join(map(name, sorted(outputs))) or "–"
+            lines.append(f"| {controller.line.id} | {controller.line.instance} | `{controller.kind}` | {targets} |")
+    lines += ["", "## Inputs", "", "| Channel | Name | Meaning |", "|---|---|---|"]
+    for ref in sorted(graph.inputs):
+        symbol, meaning, *_ = input_info(ref)
+        lines.append(f"| {name(ref)} | {symbol or '–'} | {meaning} |")
+    lines += ["", "## Outputs and their inputs", "",
+              "Outputs are grouped by their SMF interface. An empty input column indicates that the static graph "
+              "has no path from a device input to that output. Ranges use the units of the blob.", "",
+              "| Channel | Interface | Name | Meaning | Default / max / min | Inputs that can affect it |", "|---|---|---|---|---|---|"]
+    for ref in sorted(graph.outputs):
+        interface = INTERFACES.get(g8(ref.guid), "Unknown")
+        symbol, meaning, *_ = output_info(ref)
+        inputs = ", ".join(map(name, sorted(affected[ref]))) or "–"
+        limits = graph.output_ranges.get(ref)
+        declared = f"{limits.default:g} / {limits.max:g} / {limits.min:g}" if limits else "–"
+        lines.append(f"| {name(ref)} | {interface} | {symbol or '–'} | {meaning} | {declared} | {inputs} |")
+    lines += ["", "See the [channel index](../channels.md) and [engine specification](../../specs/engine.md).", ""]
+    return "\n".join(lines)
+
+
+def channel_catalogue(summaries: dict) -> str:
+    lines = ["# SMF input and output channels", "",
+             "Generated from the local blob corpus. Channel meanings follow the "
+             "[input](../specs/inputs.md) and [output](../specs/outputs.md) specs. "
+             "The listed routes are reference mappings. See the linked device pages for platform and profile differences.", ""]
+    for heading, key, info, statuses in (("Inputs", "ins", input_info, STATUS_IN),
+                                         ("Outputs", "outs", output_info, STATUS_OUT)):
+        channels = defaultdict(list)
+        for page, summary in sorted(summaries.items()):
+            for ref in summary[key].values():
+                channels[ref].append(page)
+        lines += [f"## {heading}", "",
+                  "| Channel | Interface | Name | Meaning | Reference Linux mapping | Status | Device pages |",
+                  "|---|---|---|---|---|---|---|"]
+        for ref, pages in sorted(channels.items()):
+            symbol, meaning, target, status = info(ref)
+            devices = ", ".join(f"[{summaries[page]['title'].removeprefix('Surface ')}]({page}.md#{heading.lower()})"
+                                for page in pages)
+            lines.append(f"| {name(ref)} | {INTERFACES.get(g8(ref.guid), 'Unknown')} | {symbol or '–'} | "
+                         f"{meaning} | {target} | {statuses[status]} | {devices} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+DEVICE_START = "<!-- device-table:start -->"
+DEVICE_END = "<!-- device-table:end -->"
+
+
+def device_table(summaries: dict, prefix: str = "") -> list[str]:
+    lines = ["| Device | Platform | Blobs | Engine graph usable | Variant | Profile | Outputs mapped |",
+             "|---|---|---|---|---|---|---|"]
+    for page, summary in sorted(summaries.items(), key=lambda item: item[1]["title"]):
+        covered = f"{summary['written_n']} of {summary['outputs']}"
+        if summary["not_needed_n"]:
+            covered += f" + {summary['not_needed_n']} not needed"
+        runs = "yes" if all(graph.usable_for_control for _, _, graph in summary["blob_graphs"]) else "no"
+        lines.append(f"| [{summary['title']}]({prefix}{page}.md) | {PLATFORM_NAMES[summary['platform']]} | "
+                     f"{summary['blobs']} | {runs} | `{summary['variant']}` | {summary['profile']} | {covered} |")
+    return lines
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("folder", nargs="?", default=DEFAULT)
-    ap.add_argument("--out", default=os.path.join(ROOT, "docs", "devices"))
+    ap.add_argument("--out", type=Path, help="directory for generated reference pages")
+    ap.add_argument("--readme", type=Path, help="README with device-table markers to update")
     args = ap.parse_args()
+    default_output = args.out is None
+    out = args.out or Path(ROOT, "docs", "devices")
+    readme = args.readme or (Path(ROOT, "README.md") if default_output else None)
     pages = {}
     for key, spec in DEVICES.items():
         files = []
@@ -470,37 +542,59 @@ def main() -> int:
         if key == "sb3":
             for tag, (page, title) in SB3.items():
                 sel = [f for f in files if tag in os.path.basename(f)]
-                profile = "surface-book-3-15.toml" if tag == "15in" else "surface-book-3.toml"
-                pages[page] = (title, profile, "classic", sel, "intel")
+                if sel:
+                    profile = "surface-book-3-15.toml" if tag == "15in" else "surface-book-3.toml"
+                    pages[page] = (title, profile, sel, "intel")
         else:
-            page, title, profile, variant = spec
-            pages[page] = (title, profile, variant, files, PLATFORM.get(key, "intel"))
-    os.makedirs(args.out, exist_ok=True)
-    summaries, all_outs = {}, defaultdict(list)
-    for page, (title, profile, variant, files, platform) in pages.items():
-        text, s = device_page(page, title, profile, variant, files, platform)
-        with open(os.path.join(args.out, page + ".md"), "w") as f:
-            f.write(text)
-        summaries[page] = s
-        for k, r in s["outs"].items():
-            all_outs[k].append(r)
-    order = sorted(summaries, key=lambda p: summaries[p]["title"])
-    L = ["# Devices", "",
-         f"One page per Surface with SMF (2020–2025 models), generated by `scripts/device-docs.py` from the local blob corpus "
-         f"(as of {AS_OF}). Each page lists the blob's inputs and outputs, where Linux gets or puts each value, and the "
-         f"block types it uses. The current state per device is in the [README overview](../../README.md#device-overview).", "",
-         "| Device | Platform | Blobs | Inputs | Outputs written | Limits Linux writes | Ready for control |",
-         "|---|---|---|---|---|---|---|"]
-    names = {51: "PL1", 52: "PL2", 54: "psys PL1", 55: "psys PL2"}
-    for p in order:
-        s = summaries[p]
-        L.append(f"| [{s['title']}]({p}.md) | {PLATFORM_NAMES[s['platform']].split(' (')[0]} | {s['blobs']} | {s['inputs']} | "
-                 f"{s['written_n']} of {s['outputs']}{' + ' + str(s['not_needed_n']) + ' not needed' if s['not_needed_n'] else ''} | {', '.join(names[c] for c in s['written']) or 'none'} | "
-                 f"{'yes' if s['ready'] else 'no'} |")
-    L += ["", *catalogue(all_outs)]
-    with open(os.path.join(args.out, "README.md"), "w") as f:
-        f.write("\n".join(L))
-    print(f"{len(pages)} device pages written to {args.out}")
+            page, title, profile = spec
+            pages[page] = (title, profile, files, PLATFORM.get(key, "intel"))
+    if not pages:
+        ap.error(f"no SMF blobs found in {args.folder}")
+    if readme:
+        expected = {page for page, _ in SB3.values()} | {spec[0] for spec in DEVICES.values() if spec}
+        if missing := sorted(expected - pages.keys()):
+            ap.error(f"cannot update the README from an incomplete corpus (missing {', '.join(missing)})")
+        original = readme.read_text(encoding="utf-8")
+        if original.count(DEVICE_START) != 1 or original.count(DEVICE_END) != 1:
+            ap.error(f"expected a single pair of device-table markers in {readme}")
+        before, body = original.split(DEVICE_START)
+        if DEVICE_END not in body:
+            ap.error(f"device-table markers are out of order in {readme}")
+        _, after = body.split(DEVICE_END)
+
+    profiles = {profile.file: profile for profile in load_profiles()}
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "blobs").mkdir(exist_ok=True)
+    summaries, uses = {}, defaultdict(list)
+    for page, (title, profile_file, files, platform) in pages.items():
+        profile = profiles[profile_file] if profile_file else None
+        page_text, summary = device_page(page, title, profile, files, platform)
+        (out / f"{page}.md").write_text(page_text, encoding="utf-8")
+        summaries[page] = summary
+        for digest, filename, graph in summary["blob_graphs"]:
+            uses[digest].append((page, title, filename, graph))
+
+    blob_index = ["# SMF blobs", "",
+                  "Generated from the local corpus. Each decoded configuration has one page, keyed by its text fingerprint.",
+                  "", "| Blob file | Fingerprint | Devices |", "|---|---|---|"]
+    for digest, entries in sorted(uses.items(), key=lambda item: (item[1][0][2].casefold(), item[0])):
+        devices = ", ".join(f"[{title}](../{page}.md)" for page, title in sorted({(x[0], x[1]) for x in entries}))
+        blob_index.append(f"| [{entries[0][2]}]({digest}.md) | `{digest}` | {devices} |")
+        (out / "blobs" / f"{digest}.md").write_text(blob_reference(digest, entries), encoding="utf-8")
+    (out / "blobs/README.md").write_text("\n".join(blob_index) + "\n", encoding="utf-8")
+    (out / "channels.md").write_text(channel_catalogue(summaries), encoding="utf-8")
+    index = ["# Devices", "", "Generated from the local SMF corpus and the repository profiles.",
+             "Output coverage describes the known Linux mappings. Hardware validation and release gates are in the "
+             "[rollout matrix](../plan.md#5-rollout-matrix-per-device).", "",
+             "See the [blob index](blobs/README.md) and the [input and output channel index](channels.md).", "",
+             *device_table(summaries), "", "## All outputs in the corpus", "",
+             "See the [outputs in the channel index](channels.md#outputs).", ""]
+    (out / "README.md").write_text("\n".join(index), encoding="utf-8")
+    if readme:
+        prefix = os.path.relpath(out, readme.parent) + "/"
+        table = "\n".join([DEVICE_START, "", *device_table(summaries, prefix), "", DEVICE_END])
+        readme.write_text(before + table + after, encoding="utf-8")
+    print(f"{len(pages)} device pages and {len(uses)} blob pages written to {out}")
     return 0
 
 

@@ -7,7 +7,7 @@ Messages go to stderr; systemd stores them in the journal. Each line starts with
 
 | Event | Priority | Example |
 |---|---|---|
-| start, device, SKU, profile file, blob form, core variant, mode | notice | `device 'Surface Book 3', SKU 'Surface_Book_3_1899', profile surface-book-3-15.toml (untested), blob form B, 90 lines, variant classic, mode control` (without a matching profile: `no profile`) |
+| start, device, SKU, profile file, blob form, core variant, mode | notice | `device 'Surface Book 3', SKU 'Surface_Book_3_1899', profile surface-book-3-15.toml (tested), blob form B, 90 lines, variant classic, mode control` (without a matching profile: `no profile`) |
 | supervisor state change | notice / warning (emergency, yielded) | `state control → emergency: skin 60.2 °C` |
 | controller state change | info | `controller 1: OFF → READY (x 47.0 °C, U 21 W)` |
 | slider change | info | `slider 5 → 6 (performance, battery)` |
@@ -31,9 +31,9 @@ Temperatures are logged in °C, power in W. Blob units are converted for logging
   "pl_path": "mmio",
   "pl_path_reason": "intel-rapl-mmio:0 of surface_rapl_mmio, allow_write=Y",
   "slider": {"state": 5, "profile": "performance", "ac": true},
-  "controllers": [{"line": 1, "input": "2E8B14C2/509", "state": "ACTIVE", "set": 5, "x": 48.1, "setpoint": 48.0, "u_w": 21.4}],
+  "controllers": [{"line": 1, "input": "2E8B14C2/509", "state": "ACTIVE", "set": 5, "x": 3212, "setpoint": 3211, "u_w": 21.4}],
   "outputs": [{"channel": "0B7B5350/51", "name": "PL1", "value_w": 21.4, "target": "written", "hw_w": 21.375}],
-  "inputs": [{"channel": "2E8B14C2/509", "value": 48.1, "unit": "°C", "valid": true}],
+  "inputs": [{"channel": "2E8B14C2/509", "value": 3212, "valid": true}],
   "events": [{"time": "...", "priority": "warning", "text": "..."}]
 }
 ```
@@ -41,9 +41,10 @@ Temperatures are logged in °C, power in W. Blob units are converted for logging
   - `target` is one of `written`, `dry-run`, `log-only`, `firmware`, `held at firmware value (EC inputs invalid)` (also `... last written value ...`),
     `emergency: only lowered` (`supervisor.md` 4.2: `value_w` is what is in force, `computed_w` the engine value);
   - `value_w` is what is written (control) or would be written (dry-run), after clamping; for a held channel it is the value that stays in place, and `computed_w` holds the engine value;
+  - Input values and controller `x` and `setpoint` use blob units (the example temperatures are in tenths of a kelvin).
   - `events` holds the last 20 events;
-  - `inputs_held` (only while there are any): temperature channels and the slider whose last value is held because their source
-    cannot be read (`inputs.md` 7.1, 7.2); their entries in `inputs` show the held value;
+  - `inputs_held` (only while there are any): temperature, power-mode and on-battery channels whose last value is held because their source
+    cannot be read (`inputs.md` 7.1–7.3); their entries in `inputs` show the held value;
   - `pl_path` (`mmio` or `msr`) and `pl_path_reason`: where PL1, PL2 and the PL1 window go (`kernel-mmio-daemon.md` 2, 9);
   - `rapl_copies` (every 60 s where readable): `mmio` and `msr` (the copies as text), `mmio_source` (`register` or `zone`), `mmio_unreadable` (why the MMIO copy
     cannot be read, else null), `mmio_below_computed` (msr path) or `msr_below_computed` (mmio path) while the other copy is enabled below the computed value.

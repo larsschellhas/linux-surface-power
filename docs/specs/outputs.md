@@ -1,6 +1,6 @@
 # Spec: output adapters
 
-Version 0.4, 01.12.2026 (0.4: section 6, the stand-in raises its cap in proportion to the error, plan B22; section 7, the thermal actions after the device test, plan B23; 0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
+Version 0.6, 07.12.2026 (0.6: write conditions and PL3/PL4 guards clarified; 0.5: current MMIO selection and enable rules, historic measurements moved to the archive; 0.4: section 6, the stand-in raises its cap in proportion to the error, plan B22; section 7, the thermal actions after the device test, plan B23; 0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
 
 ## 1. Single write path (NFR-2)
 All limit writes go through one function, `OutputStage.apply(values)`, where `values` maps a channel to its rounded engine value (`engine.md` 6). For each channel it does:
@@ -9,13 +9,15 @@ All limit writes go through one function, `OutputStage.apply(values)`, where `va
    - to the hard limits in the code (2), which a configuration can only narrow (FR-S7);
    - to the user's narrowing configuration, if any.
 2. **Map and convert:** map the channel to its target (3) and convert units (mW → µW).
-3. **Compare** with the last value written. Write only on a change (FR-O4).
-4. **Read back** after writing and keep the read-back value. The hardware rounds, for example PL1 to 1/8 W.
+3. **Compare** with the last request and the current value. Write if the request changed, the current value cannot be read, or it differs beyond the target tolerance (FR-O4). Held targets are skipped.
+4. **Read back** after writing and keep the read-back value if available. The hardware rounds, for example PL1 to 1/8 W.
 
-In dry-run mode (FR-M4) steps 1–2 run and the results are logged; steps 3–4 are skipped.
+In dry-run mode (FR-M4) steps 1–2 run and the results are logged. See the
+[supervisor startup rules](supervisor.md#2-device-detection-fr-d1--fr-d3) for control eligibility and the
+[emergency rules](supervisor.md#42-the-emergency-only-lowers-d-maintainer-29112026) for lowering while in emergency.
 
 ## 2. Hard limits [D]
-These are independent of any blob. A value above the hard maximum is cut to it and logged once.
+These are independent of any blob. Values outside the limits are clamped. For MMIO targets the daemon reports the first clamp per channel.
 
 | Target | Hard min | Hard max |
 |---|---|---|
@@ -33,7 +35,7 @@ The powercap value `constraint_*_max_power_uw` is **not** used as a bound. On th
 |---|---|---|---|
 | `0B7B5350` | 51 | package PL1 | `/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw` (`long_term`) |
 | | 52 | package PL2 | `intel-rapl:0/constraint_1_power_limit_uw` (`short_term`) |
-| | 53 | PL4 | `intel-rapl:0/constraint_2_power_limit_uw` if its name is `peak_power`. Automatic: written where it reads a value above 0; a device profile can switch it on or off [D]. On the SB3 Linux reports 0 for it; what writing it does there is not verified, so the SB3 profile switches it off. While an EC input on its path is invalid, the value is held (3.1). |
+| | 53 | PL4 | `intel-rapl:0/constraint_2_power_limit_uw` if its name is `peak_power`. Automatic: written where it reads a value above 0; a device profile can switch it on or off [D]. The shipped SB3 profiles enable it explicitly. While an EC input on its path is invalid, the value is held (3.1). |
 | | 54 | psys PL1 | `intel-rapl:1/constraint_0_power_limit_uw` (zone named `psys`) |
 | | 55 | psys PL2 | `intel-rapl:1/constraint_1_power_limit_uw` |
 | | 59 | PL3 | MSR 0x615, see 4 |
@@ -48,72 +50,18 @@ The powercap value `constraint_*_max_power_uw` is **not** used as a bound. On th
 | `B620798F` | 101–103, 111–116, 121–126, 306, 312 | fan limits | SAM request through the SSAM debug device (9) |
 | | 201–203, 301 | fan profile, fan state | the kernel sends them (9.3) |
 | | 302–311 | fan, PROCHOT and charge-rate temperatures | off unless the profile opts in (9.4) |
-| `CF2F6076` | 61 | PL1 time window, ms | powercap `package-0/long_term` `constraint_0_time_window_us` (3.2) |
+| `CF2F6076` | 61 | PL1 time window, ms | powercap `package-0/long_term` `constraint_0_time_window_us` (PL1 time window below) |
 | `A79674B4` | 501-512 (509 in the corpus) | virtual-temperature sensor offset, 0.1 K | SAM TMP `0x24` through the SSAM debug device (9.8) |
 | other | – | WTMF and so on (L3/L4) | log-only (FR-O6, FR-O7) |
 
 - **Zone lookup:** zones are found by name (`package-0`, `psys`), not by index. A missing zone makes its channels log-only, with one message.
-- **PL1 time window:** written only where the blob has `CF2F6076/61` (3.2); otherwise the daemon leaves it alone, and the snapshot restores it.
-- **Enable bits:** writes never change `enabled`. A disabled zone is reported. The daemon does not enable it.
-
-### 3.3 PL1/PL2: Linux writes the MSR copy, Windows the MMIO copy [C for Windows, M on one Pro 10, D for Linux]
-- **MMIO path (implemented and checked on the SB3 24.11.2026):** where the kernel module `surface_rapl_mmio` (with `allow_write=Y`) or the processor thermal driver
-  provides a writable `intel-rapl-mmio` zone, PL1, PL2 and the PL1 window go to the MMIO copy instead and the MSR copy stays at its snapshot value: `kernel-mmio-daemon.md`
-  (KM-9, with B11); the path is chosen at start and shown as `pl_path` in `status.json`. Everything below describes the `msr` path,
-  which stays the fallback.
-- **Windows:** the CPU client writes channels 51/52 (and the PL1 time window `CF2F6076/61`) to the MMIO copy of the package power
-  limit, MCHBAR + `0x59a0` (PL2 in its upper half; Gemini Lake: `0x70a8`), bits 14:0, with enable and clamp set, in every descriptor
-  table of every client build of the corpus. MCHBAR is a fixed address per platform type in the client (`0xfed10000` Ice Lake,
-  `0xfedc0000` the others). The MSR copy (`0x610`) has channels of its own (56/57); no blob of the corpus uses them, so Windows does not
-  write it (`../research/10-outputs.md` 4.1).
-- **Linux:** `intel-rapl:0` is the MSR copy. The MMIO copy is reachable only through `intel-rapl-mmio`, which needs the processor
-  thermal PCI device (00:04.0). The driver ships with the kernel, but the device is absent from the PCI bus on the SB3 [M] and on a
-  tester's Pro 10 (8086:7d03); the SB3 has no Intel DPTF ACPI devices either. The daemon therefore writes the MSR copy.
-- **Effect:** an enabled MMIO copy below the MSR copy caps the package [M on a Pro 10 and a Pro 8, #2383]; that the lower of the two always wins (and not the MMIO copy always) is a general rule [H]. So:
-  - lowering PL1/PL2 (the skin controllers, the battery limits) works as on Windows;
-  - raising them above the firmware's MMIO value has no effect. On the Pro 10 the firmware sets 28/35 W there, the blob 30/55 W on AC:
-    package power stayed at 28 W while the MSR said 30 W;
-  - the firmware's MMIO copy is never changed or restored by the daemon, and a write to it by another agent is not seen.
-- **On the Pro 8** (tester, i5-1135G7, 18.11.2026, daemon stopped, `surface-power-report` and turbostat) [M]: 00:04.0 and
-  `intel-rapl-mmio` absent; firmware MMIO copy PL1 30 W and PL2 60 W, both enabled; firmware MSR copy PL1 35 W, PL2 60 W. Package power
-  under three load phases of ~6.5 minutes settled at 29.9-30.0 W (peaks of 32.7 and 39 W only at a load change, inside PL2), not at 35 W:
-  the enabled MMIO PL1 caps. This does not show whether the lower copy wins or the MMIO copy always does (the MSR copy was not set below
-  30 W), nor that no other limit sits at 30 W. The blob's own value there is PL1 35 W / PL2 60 W (AC, performance), equal to the firmware
-  MSR copy, so Windows (MMIO written, MSR left at 35/60 W) would reach 35 W where Linux (MSR written) stays at 30 W [H, not measured].
-  The tester needed `lockdown` = none (Secure Boot off) to read `/dev/mem`.
-- **On the SB3 15" (18.11.2026, daemon in control, AC, `scripts/mmio-pl-read.py`) [M]: MCHBAR `0xfed10000` (the client's Ice Lake
-  constant); MMIO copy PL1 25 W, PL2 61 W, **both enable bits 0**; MSR copy PL1 30 W, PL2 61 W, both enabled. A disabled MMIO copy
-  does not cap, so on the SB3 the MSR copy alone is in force, which fits the measured control runs. Windows' write (base `0x18000`)
-  would set enable and clamp there. On the Pro 10 the MMIO copy (28/35 W) is enabled (tester, 18.11.2026, below).
-- **Windows' own limit [H]:** Windows leaves the MSR copy at the firmware value, so its effective limit is the lower of the blob
-  value and the *firmware MSR* value, not the blob value alone. On the Pro 10 the firmware MSR is 35/64 W [M, tester] while the blob
-  allows PL1 up to 65 W and PL2 up to 100 W (channel ranges), so the MSR copy may limit under Windows too. What Windows really
-  delivers there is not measured. Writing the MMIO copy and leaving the MSR alone would reproduce Windows; it is not the same as
-  "no second limit".
-- **On the Pro 10** (tester, 18.11.2026, daemon stopped) [M]: MMIO copy PL1 28 W and PL2 35 W, both enabled; MSR copy PL1 35 W, PL2 64 W; 00:04.0 and `intel-rapl-mmio` absent; MCHBAR `0xfedc0000` (the client's constant). Writing the MSR PL1 at 30.0, 29.2, 27.3 and 25.5 W gave package power of 28.0, 28.0, 27.6 and 25.5 W: the lower copy is in force (measuring method not stated). Windows holds about 30 W on AC in Best performance for the first 3.5 minutes (tester's observation), which fits the blob's 30 W written to the MMIO copy [C blob, engine replay with assumed EC inputs]. The Windows write goes to `0x59a0`/`0x59a4` of this device's client (build `463d42bc`) with mask `0x7fff` and enable and clamp set [C, read 23.11.2026].
-- **On the Pro 9 Intel** (tester, 18.–21.11.2026, read-only, unchanged over 59 hours) [M]: MMIO copy PL1 30 W and PL2 60 W, both enabled; MSR copy PL1 35 W, PL2 60 W; no 00:04.0, no `intel-rapl-mmio`. The blob's Slider 5 on AC is PL1 35 W / PL2 60 W (engine replay with assumed inputs), so Linux would give 30 W where Windows gives 35 W [H]. After the Pro 8 and Pro 10 this is the third device other than the SB3 whose firmware enables the MMIO copy.
-- **The daemon's own MMIO check does not work under the packaged units** [M, SB3, 24.11.2026]: with the copy enabled at 20 W the running daemon showed `"mmio": null` in `status.json` and logged no warning, while `surface-power-report` run as root read the copy. The MCHBAR is read from the PCI config of 00:00.0 at offset 0x48; without `CAP_SYS_ADMIN` the kernel shows only the first 64 bytes of a PCI config and returns 0 bytes beyond, without an error [C, `drivers/pci/pci-sysfs.c` `pci_read_config`]; the units allow `CAP_DAC_OVERRIDE CAP_SYS_RAWIO` only (a transient unit with the unit's sandbox plus `CAP_SYS_ADMIN` reads the register [M]). Plan B11; options in `kernel-mmio-daemon.md` 8, decided 24.11.2026 (E + C). Since 24.11.2026 (E) the daemon logs once per run why the copy is not readable and puts the reason into `status.json` (`rapl_copies.mmio_unreadable`); since the same day (C) the daemon reads the copy from an MMIO zone wherever one exists, so the warning works there without `CAP_SYS_ADMIN`.
-- **Per device:** the firmware state of the copies differs. Read-only visibility, no write:
-  - `surface-power-report` (as root) prints the presence of 00:04.0 and of `intel-rapl-mmio`, and both copies (PL1/PL2, enable, clamp, lock);
-  - the daemon reads the copies every 60 s (`adapters/rapl_copies.py`; the MMIO register only with `CAP_SYS_ADMIN`, so not under the packaged units, B11, but from an MMIO zone where one exists; the reason is logged once and shown as `mmio_unreadable`), logs a warning when an *enabled* MMIO half is below the
-    value computed here, and puts both copies into `status.json` (`rapl_copies`, with `mmio_below_computed` while one limits);
-  - `scripts/mmio-pl-read.py` does the same standalone. Without root, `/dev/mem` or the msr module the copies show as "not readable".
-- **Not done [D]:** writing the MMIO copy from user space (`/dev/mem`, root, fails under lockdown and with `IO_STRICT_DEVMEM`); it will not be done. The
-  kernel path is the module `surface_rapl_mmio` (`kernel-mmio-rapl.md`, tested on the SB3 23.–24.11.2026: with the copy enabled at 8 W the package held 8.0 W
-  against the MSR copy's 30 W [M]); the daemon side is implemented and checked on the SB3 (`kernel-mmio-daemon.md`, 24.11.2026: 9.98 W at a 10 W MMIO PL1 written by the daemon, MSR copy 30 W [M]).
-
-### 3.2 PL1 time window (`CF2F6076/61`) [C for the meaning, H for the unit]
-- Windows: the Intel SoC client writes it into bits 23:17 of the PL1 register, rounded up to 4 steps per octave (`../research/12-remaining-outputs.md` 2.1).
-- Linux: `OutputStage` target `pl1_window` on `package-0/long_term`'s `constraint_0_time_window_us`. The blob's ms become µs, are clamped to 1.0-112 s and
-  rounded up to the same 28 steps (1.0 s, 1.25 s, ... 112 s), so 30 000 ms gives 32 s as on Windows. Written on change only, read back; the read-back
-  may be coarser, so a foreign change needs a difference above 15 %. The file is in the snapshot (restored on exit and yield; in an emergency only lowered, `supervisor.md` 4.2) and the output is
-  log-only where the file is missing. Dry-run computes the value and writes nothing.
+- **PL1 time window:** written only where the blob has `CF2F6076/61`; otherwise the daemon leaves it alone, and the snapshot restores it.
+- **Enable bits:** the daemon leaves MSR enable bits alone. For an MMIO copy left disabled by firmware, the daemon can enable it and restore its previous state under the rules in the [MMIO daemon spec](kernel-mmio-daemon.md).
 
 ### 3.1 Holding PL4 and PL3 while their EC inputs are invalid [D]
 PL4 and PL3 are computed from the EC power data on most devices. Without them the blob falls back to values far below the firmware
 value (Pro 10: the blob's PL4 fallback is 20 W, the firmware value is 45 W, `peak_power` and MSR `0x601` on UEFI 23.104.143 [M, tester]). While any EC input (`28B7BD85`, the `0x53` and `ARTG` fields) on the path to
-PL4 or PL3 is invalid, the output stage keeps the current value: the firmware value before the first write, the last written value
-after it. The status file reports such a channel with the target `held at firmware value (EC inputs invalid)` (or `held at last written value ...`); its `value_w` is the value that stays in place, `computed_w` the engine's value, which is not written. psys keeps the Windows behaviour (its fallback is what Windows does without
+PL4 or PL3 is invalid, the output stage skips the regular write for that target. Before its first write the value will normally be the firmware value. This guard acts on the output; the EC input stays invalid for graph evaluation. The status file reports such a channel with the target `held at firmware value (EC inputs invalid)` (or `held at last written value ...`); its `value_w` is the value that stays in place, `computed_w` the engine's value, which is not written. psys keeps the Windows behaviour (its fallback is what Windows does without
 EC data, `engine.md` 7).
 
 ### 3.2 Profile option `pl4_requires_ec` [D]
@@ -121,6 +69,25 @@ A profile can set `outputs.pl4_requires_ec = true` (and `outputs.pl4_ec_wait_s`,
 PL4 path is valid within that time after start (the EC data are asked again every 2 s); otherwise the daemon stays in dry-run and
 names the inputs in the log and `mode_reason`. The hold of 3.1 applies in any case. The Pro 10 profile sets it: PL4 also limits the
 iGPU there (tester report [H]); its `notes` line says so in the report and the log. See `docs/research/13-pro10-battery-and-timing.md`.
+
+### 3.3 PL1/PL2 and the PL1 time window
+
+The default path is a writable MMIO zone when the conditions in the
+[MMIO daemon spec](kernel-mmio-daemon.md#2-choosing-the-pl-path-d) are met. Path selection happens at start.
+PL1, PL2 and the PL1 window use that zone or the MSR fallback. PL4 and psys stay on their MSR zones.
+The status field `pl_path` identifies the selected path.
+
+On the MMIO path, MSR PL1/PL2 and the window stay at their snapshot values after the startup restore.
+On the MSR fallback, the enabled firmware MMIO copy can still cap package power [M, Pro 8 and Pro 10].
+See [RAPL power-limit findings](../knowledge/rapl-power-limits.md) for interpreting both copies and
+[early measurements and observations](../archive/msr-fallback-and-mmio-evidence.md) for the per-device records.
+
+### 3.4 PL1 time window (`CF2F6076/61`) [C for the meaning, H for the unit]
+- Windows: the Intel SoC client writes it into bits 23:17 of the PL1 register, rounded up to 4 steps per octave (`../research/12-remaining-outputs.md` 2.1).
+- Linux: `OutputStage` target `pl1_window` on `package-0/long_term`'s `constraint_0_time_window_us`. The blob's ms become µs, are clamped to 1.0-112 s and
+  rounded up to the same 28 steps (1.0 s, 1.25 s, ... 112 s), so 30 000 ms gives 32 s as on Windows. Written on change only, read back; the read-back
+  may be coarser, so a foreign change needs a difference above 15 %. The file is in the snapshot (restored on exit and yield; in an emergency only lowered, `supervisor.md` 4.2) and the output is
+  log-only where the file is missing. Dry-run computes the value and writes nothing.
 
 ## 4. PL3 through MSR (FR-O2)
 - **Encoding:** MSR 0x615 holds PL3 in power units from MSR 0x606 (`1/2^PU W`). The adapter changes only bits 0–12, the field Windows writes (`../research/10-outputs.md` 4.1 [C]); bits 13–14, the time window and the enable bit stay as read.
@@ -138,7 +105,7 @@ Log-only outputs are computed, published in the status file and the time series,
 ## 6. dGPU stand-in through a clock cap (opt-in, DO-1, idea I-4)
 Windows limits the dGPU power. On Linux, the SB3's NVIDIA driver refuses a power limit, and Dynamic Boost is not
 supported (`08-field-tests-sb3.md`). Until 26.11.2026 it did not act under the daemon's unit (plan B15); since then it reads through an idle gate and
-sets the cap through a helper (`dgpu-standin-service.md`; tested under the units on the SB3, 13.1). A cap on the graphics clock (`nvidia-smi -lgc`, NVML `SetGpuLockedClocks`) works.
+sets the cap through a helper (`dgpu-standin-service.md`; tested under the units on the SB3, section 9). A cap on the graphics clock (`nvidia-smi -lgc`, NVML `SetGpuLockedClocks`) works.
 This stand-in uses that cap to regulate the **measured** dGPU power to the blob's output 201. It restores the Windows
 *behaviour* (G-1) with a different *mechanism*, so it is a named deviation (DO-1). It is enabled per device profile
 (`[outputs] dgpu_clock_cap = true`). It is on in the SB3 profile: without it the Linux driver lets the dGPU draw 65 W,

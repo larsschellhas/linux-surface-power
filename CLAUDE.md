@@ -24,7 +24,8 @@ Learned from the reviews of linux-surface/kernel#190, #195 and linux-surface/lin
   R1-R8 per device, work packages with status, help-wanted items, rollout matrix, critical path.
 - Keep it current, always: every change of state (a work package started or finished, a device gate met, a tester report
   evaluated, a PR merged, a new blocker or help-wanted item) updates `docs/plan.md` in the same commit as the change, together
-  with the README ("Plan at a glance", "Help wanted", status, device table), the device pages and `STAND-UND-PLAN.md`. Update its
+  with the affected documentation and `STAND-UND-PLAN.md`. The plan holds the rollout assessment and tester evidence. Regenerate
+  the README device table and the device, blob and channel references with `scripts/device-docs.py` when their inputs change. Update its
   version, date and change log.
 - Status symbols as defined at the top of the plan (✅ 🔄 ⬜ ⏳ ➖ 🙋 ⚠️). New work gets a work-package ID in the matching group;
   finished packages stay with ✅, IDs are not renumbered. Status claims need evidence; [H] otherwise.
@@ -119,7 +120,7 @@ itself, in this order. Paths: `raw/` = `docs/research/raw/`, working folder = `r
 11. **Measurement against expectation:** for every number in the report, what do blob + Windows path + Linux path predict? A
     deviation needs its cause proven in code or driver, otherwise [H] and a question to the tester.
 12. **Update in the same step:** raw note, research and specs, `deviations.md`, profile, `scripts/device-docs.py` (device pages),
-    README table, `docs/plan.md` (work packages and rollout matrix), `STAND-UND-PLAN.md`; then the draft of the reply (only what was done, checked per device).
+    `docs/plan.md` (work packages and rollout matrix), `STAND-UND-PLAN.md`; then the draft of the reply (only what was done, checked per device).
 
 Known traps (rules from earlier mistakes; the facts behind them are in `docs/knowledge/`):
 - PL1/PL2: before saying which limit is in force on a device, check which copy (MSR or MMIO) is enabled there and at which value

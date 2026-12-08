@@ -1,7 +1,7 @@
 # Spec: PID controller with parameter sets
 
-Version 0.1, 14.11.2026. Implements FR-E1 (PID part), FR-E2 (divider, timer), FR-E4 (variants), FR-E5 (reset). Tests: AC-E3, AC-E7,
-AC-E8. Markers as in `blob-format.md`. Everything here is [C] unless marked.
+Version 0.2, 07.12.2026 (controller support and runtime checks clarification). Implements FR-E1 (PID part), FR-E2 (divider, timer), FR-E4 (variants), FR-E5 (reset). Tests: AC-E3, AC-E7,
+AC-E8. Markers as in the [blob format](blob-format.md). Controller behaviour is [C] unless marked. See the [engine spec](engine.md) for scheduling and [PID tests](../../tests/test_pid.py) for reference implementation coverage.
 
 ## 1. Lines
 - **Controller line** (`9E2A7FED`):
@@ -51,7 +51,7 @@ Within a controller line, the steps run in this order.
     3. Then `cur = j`.
 
 ### 4.2 Line check and output
-- **Wrong line shape:** if `n_in ≠ 2` or `n_out ≠ 1`, the output is `sets[default_set].U_off` and nothing else happens.
+- **Wrong line shape:** the Python graph builder rejects a PID-with-sets line unless it has two inputs. At runtime, a line with no outputs returns immediately. With more than one output it writes `sets[default_set].U_off` to the first target and returns.
 - **`x` invalid:** this check uses `x` only, not `s`. Then:
   - the output is `sets[cur].U_off`;
   - `state = 0`;
@@ -141,7 +141,7 @@ Note: the research summary said "counters at 0". That holds for the type-1 contr
 Read from cores 3.204.23 to 3.205.23 [C]. It runs the same controller core as the PID with sets (4.3 – 4.5), with one parameter set given inline and the setpoint taken from an input.
 - **Inputs/outputs:** `x`, `W`, optionally `enable`; 1 output.
 - **Parameters:** `N, U_max, U_min, W_default, K_e, K_d, K_m, deadband, dW_on, hyst_off, U_on, U_off`, optionally `mode` (13 columns). `N` is limited to 2 … 300 as in 3.
-- **Checks** (skipped with expressions, `engine.md` 3.6):
+- **Checks:** the Python reference supports literal parameters. A line with channel expressions is handled by the [unsupported-line policy](blob-format.md#7-block-registry-fr-b7-fr-b8).
   - `K_e, K_d, K_m, dW_on, deadband ≥ 0`, `hyst_off > 0`;
   - `deadband < hyst_off + dW_on`;
   - `U_min ≤ U_on ≤ U_off ≤ U_max`;
@@ -154,5 +154,5 @@ Read from cores 3.204.23 to 3.205.23 [C]. It runs the same controller core as th
 - **Reset:** as in 5 [H: the core shares the controller structure; its resume path for this block was not read].
 - **Inputs other than 2 or 3** are rejected [D].
 
-## 7. Planned
+## 7. Unsupported PID cores
 - **PID cores `B34C9310` (type 1) and `7C2D76F2` (type 2):** used by the core internally and by some blobs directly. To be read before implementation.
