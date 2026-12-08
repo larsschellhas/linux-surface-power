@@ -92,8 +92,12 @@ class Target:
         return self.path
 
     def read_uw(self) -> int | None:
-        v = _read(self.path)
-        return int(v) if v and v.isdigit() else None
+        try:
+            with open(self.path, "rb", buffering=0) as f:
+                value = f.read().strip()
+        except OSError:
+            return None
+        return int(value) if value.isdigit() else None
 
     def write_uw(self, uw: int) -> None:
         _write(self.path, str(uw))

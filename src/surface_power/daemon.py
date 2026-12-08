@@ -76,6 +76,10 @@ def parse_args(argv=None):
     ap.add_argument("--allow-partial-outputs", action="store_true",
                     help="control even if some outputs of the blob have no Linux path (field tests only)")
     ap.add_argument("--no-ec", action="store_true", help="do not send EC requests (platform power data stays invalid)")
+    ap.add_argument("--experimental-dptf-fds", action="store_true",
+                    help="keep sysfs descriptors open for battery DPTF attributes")
+    ap.add_argument("--experimental-lid-evdev", action="store_true",
+                    help="read the kernel lid switch state with periodic ACPI verification")
     return ap.parse_args(argv)
 
 
@@ -168,12 +172,13 @@ class Daemon:
         # Inputs.
         transport = _NoTransport() if args.no_ec else ec_transport
         dtx = (lambda: None) if root != "/" else inp.dtx_device_mode
-        self.platform = inp.PlatformPower(root, transport=transport)
+        self.platform = inp.PlatformPower(root, transport=transport, dptf_fds=args.experimental_dptf_fds)
+        self.posture = inp.Posture(root, dtx, lid_evdev=args.experimental_lid_evdev)
         self.battery_ec = inp.BatteryEcState(root, transport=transport)
         if not args.no_ec:
             self.platform.log = self.battery_ec.log = self.log
         self.gpu_gate = gpu.GpuGate(root, gpu.find_nvidia_gpu(root))      # one idle gate for every NVML user
-        sources = [inp.HwmonTemperatures(root), inp.SliderState(root), inp.Batteries(root), inp.Posture(root, dtx),
+        sources = [inp.HwmonTemperatures(root), inp.SliderState(root), inp.Batteries(root), self.posture,
                    self.platform, inp.DisplayBrightness(root), inp.PlatformEvents(root), inp.BatteryCurrent(root),
                    self.battery_ec, inp.StandbyPhase(root), inp.UsbSourcePower(root),
                    inp.DgpuOnBattery(root), inp.ProximitySensor(root), inp.XboxController(root),
@@ -723,6 +728,8 @@ class Daemon:
         """The system has really been asleep (the clock that counts sleep has run ahead)."""
         self.actions.slept()
         self.guard.slept()
+        self.platform.close()
+        self.posture.close()
 
     def _series_row(self, run) -> None:
         row = [run.t_ms, run.kind, self.state]
@@ -816,6 +823,14 @@ class Daemon:
             status["inputs_absent"] = sorted(str(r) for r in self.reader.absent)
         if self.reader.held:
             status["inputs_held"] = sorted(str(r) for r in self.reader.held)
+        if self.args.experimental_dptf_fds or self.args.experimental_lid_evdev:
+            status["experimental_inputs"] = {}
+            if self.args.experimental_dptf_fds:
+                status["experimental_inputs"]["dptf_open_fds"] = sum(
+                    len(group.fds) for group in self.platform.dptf_attributes.values()
+                )
+            if self.args.experimental_lid_evdev:
+                status["experimental_inputs"]["lid_evdev_open"] = self.posture.lid_fd is not None
         if self.rapl:
             status["rapl_copies"] = {k: (v.describe() if isinstance(v, (rapl_copies.Copy, rapl_copies.ZoneCopy)) else v) for k, v in self.rapl.items()
                                      if k != "unit_w"}
@@ -877,6 +892,8 @@ class Daemon:
             self.before_pause = self.state
             self.restore_failed = False              # set again below if this pause has something to restore and fails
         self._enter("paused", "system goes to sleep")
+        self.platform.close()
+        self.posture.close()
         # Only when the restore worked: then the firmware values are in force and a hang in the pause does no harm. After a
         # failed restore the watchdog stays on, so that a kill lets surface-power-reset try again. Sent after the restore, so
         # that a hanging restore is still caught, and before the status, which lets the sleep go on (spec supervisor 8).
@@ -901,6 +918,7 @@ class Daemon:
         if self.dgpu:
             self.dgpu.after_sleep()
         self.platform.request_refresh()
+        self.posture.close()
         self.battery_ec.request_refresh()
         self.state = self.before_pause or self.mode
         self.fan.forget()                           # everything is sent again on the first cycle after resume
@@ -912,6 +930,8 @@ class Daemon:
             self.throttle.forget()
 
     def stop(self) -> None:
+        self.platform.close()
+        self.posture.close()
         self._release_dgpu()
         if self.snapshot:
             if self.snapshot.fan_unrestorable:

@@ -201,7 +201,7 @@ class HookTest(unittest.TestCase):
             f.write('#!/bin/sh\necho "$@" >> "$CALLS"\n'
                     'case "$1" in is-active) [ "$3" = "$ACTIVE" ] ;; kill) '
                     '[ -n "$CONFIRM_AFTER" ] && (sleep "$CONFIRM_AFTER"; '
-                    'printf \'{"state": "paused"}\' > "$SURFACE_POWER_RUN_DIR/status.json") >/dev/null 2>&1 & ;; esac\n')
+                    'printf \'{"state":"paused"}\' > "$SURFACE_POWER_RUN_DIR/status.json") >/dev/null 2>&1 & ;; esac\n')
         os.chmod(stub, os.stat(stub).st_mode | stat.S_IXUSR)
         self.write_status("control")
 

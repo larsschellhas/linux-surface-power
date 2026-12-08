@@ -35,7 +35,8 @@ package, its state and the next steps is [`docs/plan.md`](docs/plan.md).
 ## Status
 
 The Surface Book 3 15" is the reference device and its tested profile enables control by default. The
-[project plan](docs/plan.md) tracks validation, beta entry and kernel work per device.
+[project plan](docs/plan.md) tracks validation, beta entry and kernel work per device. The plan records the SB3 CPU measurements (B8), and the
+[input adapter specification](docs/specs/inputs.md) documents the two opt-in input paths.
 
 ### Help wanted 🙋
 

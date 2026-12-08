@@ -27,10 +27,10 @@ class Journal:
 def write_status(run_dir: str, status: dict) -> None:
     """Atomic write of status.json (mode 0644), limited to 64 KiB."""
     os.makedirs(run_dir, exist_ok=True)
-    data = json.dumps(status, indent=1, ensure_ascii=False)
+    data = json.dumps(status, ensure_ascii=False, separators=(",", ":"))
     if len(data) > 65536:
         status = dict(status, events=[], inputs=[])
-        data = json.dumps(status, indent=1, ensure_ascii=False)
+        data = json.dumps(status, ensure_ascii=False, separators=(",", ":"))
     path = os.path.join(run_dir, "status.json")
     tmp = path + ".tmp"
     with open(tmp, "w") as f:

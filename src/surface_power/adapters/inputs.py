@@ -5,6 +5,7 @@ Every adapter takes `root` (default "/") so that tests can run on a fake sysfs t
 import errno
 import glob
 import os
+import stat
 import struct
 from collections.abc import Callable, Iterable
 
@@ -32,11 +33,16 @@ def _read(path: str) -> str | None:
         return None
 
 
+def _read_decimal(path: str) -> int:
+    """Read an ASCII integer from sysfs without creating a text stream."""
+    with open(path, "rb", buffering=0) as f:
+        return int(f.read())
+
+
 def _int(path: str) -> int | None:
-    text = _read(path)
     try:
-        return int(text) if text is not None else None
-    except ValueError:
+        return _read_decimal(path)
+    except (OSError, ValueError):
         return None
 
 
@@ -219,8 +225,7 @@ class HwmonTemperatures(Source):
         out = {}
         for ref, p in list(self.paths.items()):
             try:
-                with open(p) as f:
-                    out[ref] = mc_to_dk(int(f.read().strip()))
+                out[ref] = mc_to_dk(_read_decimal(p))
             except OSError as e:
                 out[ref] = None
                 if is_base_channel(ref) and e.errno in GONE:
@@ -400,6 +405,7 @@ class Batteries(Source):
 
 DTX_PATH = "/dev/surface/dtx"
 SDTX_IOCTL_GET_DEVICE_MODE = (2 << 30) | (2 << 16) | (0xA5 << 8) | 0x2A  # _IOR(0xa5, 0x2a, __u16) [H]
+EVIOCGSW = (2 << 30) | (8 << 16) | (ord("E") << 8) | 0x1B  # linux/input.h, 8-byte switch bitmap
 
 
 def dtx_device_mode() -> int | None:
@@ -419,16 +425,60 @@ def dtx_device_mode() -> int | None:
         os.close(fd)
 
 
+def _open_lid_switch(root: str) -> int | None:
+    """Open only the ACPI Lid Switch input device, with no keyboard/event-stream reads."""
+    events = glob.glob(os.path.join(root, "sys/class/input/event*"))
+    candidates = [p for p in events if _read(os.path.join(p, "device/name")) == "Lid Switch"]
+    if len(candidates) != 1:
+        return None
+    event = candidates[0]
+    switches = (_read(os.path.join(event, "device/capabilities/sw")) or "").split()
+    try:
+        if not switches or not int(switches[-1], 16) & 1:          # SW_LID is bit zero
+            return None
+        fd = os.open(os.path.join(root, "dev/input", os.path.basename(event)), os.O_RDONLY | os.O_NONBLOCK)
+    except (OSError, ValueError):
+        return None
+    try:
+        info = os.fstat(fd)
+        if stat.S_ISCHR(info.st_mode) and _read(os.path.join(event, "dev")) == (
+            f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}"
+        ):
+            return fd
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def _lid_switch_open(fd: int) -> bool:
+    import fcntl
+    bits = bytearray(8)
+    fcntl.ioctl(fd, EVIOCGSW, bits, True)
+    return not bool(bits[0] & 1)                          # SW_LID set means closed
+
+
 class Posture(Source):
     """Posture 1-5 from the dtx device mode and the lid (spec inputs 4), and the lid state (1 open, 2 closed)."""
 
     MAP = {1: (1, 2), 2: (5, 4), 0: (3, 3), None: (1, 2)}  # mode -> (lid open, lid closed)
+    ACPI_CHECK_MS = 10000
 
-    def __init__(self, root: str = "/", dtx_mode: Callable[[], int | None] = dtx_device_mode):
+    def __init__(self, root: str = "/", dtx_mode: Callable[[], int | None] = dtx_device_mode, *,
+                 lid_evdev: bool = False):
         self.root = root
         self.dtx_mode = dtx_mode
         self.posture, self.lid = ChannelRef(POSTURE, 1), ChannelRef(LID, 1)
         self.channels = {self.posture, self.lid}
+        self.lid_evdev = lid_evdev
+        self.lid_fd = None
+        self.next_acpi_ms = 0
+
+    def close(self) -> None:
+        if self.lid_fd is not None:
+            os.close(self.lid_fd)
+            self.lid_fd = None
+        self.next_acpi_ms = 0
 
     def _lid_open(self) -> bool | None:
         for p in sorted(glob.glob(os.path.join(self.root, "proc/acpi/button/lid/*/state"))):
@@ -439,8 +489,28 @@ class Posture(Source):
                 return False
         return None
 
+    def _experimental_lid(self, now_ms: int) -> bool | None:
+        check_acpi = now_ms >= self.next_acpi_ms
+        if check_acpi and self.lid_fd is None:
+            self.lid_fd = _open_lid_switch(self.root)
+        state = None
+        if self.lid_fd is not None:
+            try:
+                state = _lid_switch_open(self.lid_fd)
+            except OSError:
+                self.close()
+                check_acpi = True
+        if not check_acpi and state is not None:
+            return state
+        acpi = self._lid_open()
+        if acpi is not None and state is not None and acpi != state:
+            self.close()
+        if check_acpi:
+            self.next_acpi_ms = now_ms + self.ACPI_CHECK_MS
+        return acpi if acpi is not None else state
+
     def read(self, now_ms):
-        lid = self._lid_open()
+        lid = self._experimental_lid(now_ms) if self.lid_evdev else self._lid_open()
         mode = self.dtx_mode()
         pair = self.MAP.get(mode, self.MAP[None])
         lid_closed = lid is False
@@ -606,6 +676,58 @@ def ask(transport, gate: RequestGate, key: str, what: str, log, tid: int, cid: i
     return None
 
 
+class _DptfAttributes:
+    """Keep battery attribute descriptors across reads of the same sysfs directory."""
+
+    def __init__(self, directory: str, attributes: tuple[str, ...]):
+        self.directory = directory
+        self.paths = tuple(os.path.join(directory, attr) for attr in attributes)
+        self.fds: dict[str, int] = {}
+        self.generation = None
+
+    def close(self) -> None:
+        for fd in self.fds.values():
+            os.close(fd)
+        self.fds.clear()
+        self.generation = None
+
+    def _generation(self):
+        try:
+            info = os.stat(self.directory)
+        except OSError:
+            return None
+        return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+
+    def _read(self, path: str) -> int | None:
+        try:
+            fd = self.fds.get(path)
+            if fd is None:
+                fd = self.fds[path] = os.open(path, os.O_RDONLY)
+            data = os.pread(fd, 64, 0)
+        except OSError:
+            fd = self.fds.pop(path, None)
+            if fd is not None:
+                os.close(fd)
+            return _int(path)
+        try:
+            return int(data) if len(data) < 64 else _int(path)
+        except ValueError:
+            return None
+
+    def read(self) -> tuple[int | None, ...]:
+        generation = self._generation()
+        if generation != self.generation:
+            self.close()
+            self.generation = generation
+        if generation is None:
+            return (None,) * len(self.paths)
+        values = tuple(self._read(path) for path in self.paths)
+        if self._generation() != generation:
+            self.close()
+            return tuple(_int(path) for path in self.paths)
+        return values
+
+
 class PlatformPower(Source):
     """`0x53` fields of SAM (battery 1) and KIP (battery 2) and the PSU size (spec inputs 6).
 
@@ -633,7 +755,7 @@ class PlatformPower(Source):
     BATTERY_GROUPS = ("dptf", "dptf_battery")       # new kernel name first; the old one is on installed systems
     ADAPTER_GROUPS = ("dptf", "dptf_power")
 
-    def __init__(self, root: str = "/", transport=None):
+    def __init__(self, root: str = "/", transport=None, *, dptf_fds: bool = False):
         self.root = root
         self.transport = transport if transport is not None else CdevTransport(os.path.join(root, SSAM_CDEV.lstrip("/")))
         self.channels = {ChannelRef(POWER, base + f[3]) for *_, base in self.BATTERIES for f in self.FIELDS} | {self.ARTG}
@@ -650,6 +772,13 @@ class PlatformPower(Source):
         self.ac: bool | None = None
         self.base_attached = True
         self.ok = False
+        self.dptf_fds = dptf_fds
+        self.dptf_attributes: dict[str, _DptfAttributes] = {}
+
+    def close(self) -> None:
+        for group in self.dptf_attributes.values():
+            group.close()
+        self.dptf_attributes.clear()
 
     def restrict(self, wanted: set[ChannelRef]) -> None:
         """Ask the EC only for what the blob reads: a battery or command the device does not have times out."""
@@ -713,11 +842,19 @@ class PlatformPower(Source):
         self.zero_tries = 0
         return v
 
-    def _read_sysfs(self, now_ms: int, ac: bool | None) -> None:
+    def _read_sysfs(self, now_ms: int, ac: bool | None, directories: dict[str, str | None] | None = None) -> None:
         before = tuple(self.values[ChannelRef(POWER, base + 8)] for *_, base in self.BATTERIES)
         for _, name, base in self.BATTERIES:
-            d = self._sysfs_battery(name)
-            if d:
+            d = self._sysfs_battery(name) if directories is None else directories[name]
+            if directories is not None:
+                group = self.dptf_attributes.get(name)
+                if d is not None:
+                    if group is None:
+                        attrs = tuple(f[2] for f in self.FIELDS)
+                        group = self.dptf_attributes[name] = _DptfAttributes(d, attrs)
+                    for field, value in zip(self.FIELDS, group.read()):
+                        self.values[ChannelRef(POWER, base + field[3])] = value
+            elif d:
                 for *_, attr, ch in self.FIELDS:
                     self.values[ChannelRef(POWER, base + ch)] = _int(os.path.join(d, attr))
         p = self._sysfs_artg()
@@ -752,6 +889,7 @@ class PlatformPower(Source):
 
     def request_refresh(self) -> None:
         """Force a refresh at the next read, e.g. after resume. A command that stopped answering is tried again once."""
+        self.close()
         self.next_ms = None
         self.artg_next_ms = None
         self.zero_tries = 0
@@ -776,10 +914,23 @@ class PlatformPower(Source):
         if ac != self.ac:
             self.zero_tries = 0
         self._follow_base()
+        directories = None
+        if self.dptf_fds:
+            directories = {name: self._sysfs_battery(name) for _, name, _ in self.BATTERIES}
+            for _, name, base in self.BATTERIES:
+                group = self.dptf_attributes.get(name)
+                if group is None or group.directory == directories[name]:
+                    continue
+                self.dptf_attributes.pop(name).close()
+                if directories[name] is None:
+                    # Invalidate the old kernel readings before any debug-device fallback supplies new ones.
+                    for field in self.FIELDS:
+                        self.values[ChannelRef(POWER, base + field[3])] = None
+                    self.next_ms = None
         if self.needs_cdev and (self.next_ms is None or now_ms >= self.next_ms or ac != self.ac):
             self.refresh(ac)
             self.next_ms = now_ms + (self.ADAPTER_RETRY_MS if self.retry_soon else self.REFRESH_MS)
-        self._read_sysfs(now_ms, ac)
+        self._read_sysfs(now_ms, ac, directories)
         self.ac = ac
         self.ok = self.values[ChannelRef(POWER, 8)] is not None
         return dict(self.values)

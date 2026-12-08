@@ -109,6 +109,25 @@ class InputsTest(unittest.TestCase):
         self.fs.write("proc/acpi/button/lid/LID0/state", "state:      open")
         self.assertEqual(p.read(0)[POSTURE], 1)
 
+    def test_experimental_lid_reads_the_switch_each_tick_and_rechecks_acpi(self):
+        p = inputs.Posture(self.fs.root, dtx_mode=lambda: 1, lid_evdev=True)
+        path = "proc/acpi/button/lid/LID0/state"
+        with (mock.patch.object(inputs, "_open_lid_switch", return_value=19) as opener,
+              mock.patch.object(inputs, "_lid_switch_open", side_effect=[True, False, False, False, OSError()]),
+              mock.patch.object(inputs.os, "close") as close):
+            self.assertEqual(p.read(0)[POSTURE], 1)
+            self.assertEqual(p.read(1000)[POSTURE], 2)   # closed before the next ACPI check
+            self.assertEqual(p.read(10000)[POSTURE], 1)  # disagreement: use ACPI
+            close.assert_called_once_with(19)
+            self.assertEqual(p.read(11000)[POSTURE], 1)
+            self.fs.write(path, "state: closed")
+            p.close()                                   # refresh immediately after resume
+            self.assertEqual(p.read(12000)[POSTURE], 2)
+            self.fs.write(path, "state: open")
+            self.assertEqual(p.read(13000)[POSTURE], 1)  # unplugged input node: immediate fallback
+            self.assertEqual(opener.call_count, 2)
+            self.assertEqual(close.call_count, 2)
+
     def test_platform_power(self):
         tr = FakeTransport()
         pp = inputs.PlatformPower(self.fs.root, transport=tr)
@@ -159,6 +178,38 @@ class InputsTest(unittest.TestCase):
         self.assertEqual((v[ref(POWER, 8)], v[ref(POWER, 7)]), (73113, 120000))
         self.assertFalse(pp.needs_cdev)
         self.assertEqual(pp.cdev_channels(), set())
+
+    def test_experimental_dptf_descriptors_follow_replacement_detach_and_resume(self):
+        class NoEc:
+            def request(self, *args):
+                return None
+
+        group = "sys/class/power_supply/BAT2/dptf"
+        path = f"{group}/available_input_power_mw"
+        pp = inputs.PlatformPower(self.fs.root, transport=NoEc(), dptf_fds=True)
+        self.addCleanup(pp.close)
+        pp.restrict({ref(POWER, 108)})
+        self.fs.write(path, 72000)
+        self.assertEqual(pp.read(0)[ref(POWER, 108)], 72000)
+        original_pread = os.pread
+        self.fs.write(f"{group}/replacement", 45000)
+
+        def replace_then_read(fd, size, offset):
+            os.replace(self.fs.path(f"{group}/replacement"), self.fs.path(path))
+            return original_pread(fd, size, offset)
+
+        with mock.patch.object(inputs.os, "pread", side_effect=replace_then_read):
+            self.assertEqual(pp.read(1000)[ref(POWER, 108)], 45000)
+        shutil.rmtree(self.fs.path("sys/class/power_supply/BAT2"))
+        self.assertIsNone(pp.read(2000)[ref(POWER, 108)])
+        self.assertNotIn("BAT2", pp.dptf_attributes)
+        self.fs.write(path, 51000)
+        self.assertEqual(pp.read(3000)[ref(POWER, 108)], 51000)
+        fd = pp.dptf_attributes["BAT2"].fds[self.fs.path(path)]
+        pp.request_refresh()
+        with self.assertRaises(OSError):
+            os.fstat(fd)
+        self.assertEqual(pp.read(4000)[ref(POWER, 108)], 51000)
 
     def test_platform_power_adapter_rating_read_rarely(self):
         """Each read of adapter_rating_mw is an EC request: read on source changes and every 60 s, not every cycle."""
