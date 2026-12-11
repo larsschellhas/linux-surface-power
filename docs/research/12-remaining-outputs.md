@@ -204,7 +204,9 @@ result of 2.5 was repeated on the whole image. Kind A rows other than Go 1 and 2
 
 **Not read:** Surface Book 3 (the package is not stored locally; its two blobs do not have channel 509), Pro 10 5G and every other
 package. **For all rows:** the finding holds for the firmware version of the package; a device may run another one [H]. The layers
-below the TMP message queue were not read [H]. No effect of our frame is measured on any device.
+below the TMP message queue were not read [H]. We have measured no effect on a device ourselves. A tester measured it on a Go 1 (SAM
+`7.100.139`): an offset on sensor 9, sent with instance 9, moves the sensor's reading on the next 5 s EC tick and the fan follows
+[M, tester, kernel#198 comment and kernel#212, 30.11.2026].
 
 **What a kernel attribute `temp9_offset` could claim** (sensor 9 is `temp9` of `surface_temp`):
 
@@ -214,8 +216,8 @@ below the TMP message queue were not read [H]. No effect of our frame is measure
 | no handler, so no attribute | Go 3, Laptop 5, Pro 9 Intel |
 | not read | Surface Book 3 and all others |
 
-- **No device is proven completely** in the sense of the project rule (`CLAUDE.md`, "Kernel changes"): no reading from a device
-  shows the effect, and the SAM version of no tester device has been compared with the package. On kinds A and C `temp9_input`
+- **Only the Go 1 has a reading from a device** that shows the effect, with the SAM version of the package (above). Every other
+  device is not proven completely in the sense of the project rule (`CLAUDE.md`, "Kernel changes"). On kinds A and C `temp9_input`
   should move with the offset, so one read before and after a write would show it.
 - **Who would use it:** devices whose blob writes something other than 0: Go 1, Pro 7+, Laptop 4 Intel, Laptop 6, Laptop 7 Intel and
   5G, Pro 11 Intel (Laptop 5 too, but its firmware has no handler). Pro 8, Pro 10 and Go 2 only ever write 0.

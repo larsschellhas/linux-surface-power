@@ -95,8 +95,10 @@ At load the module records the limit register (all 64 bits). At unload it first 
 | Pro 10 (`Surface_Pro_10_for_Business_2079`) | meteorlake | ✓ | ✓ | ✓ [M, tester, 25.11. and 27.11., issue #3]: MCHBAR check passed (`0xfedc0000`), zone equals the register, energy counter counts, unload bit-identical, also with `allow_write=1` and no write | ✓ enabled, PL1 clamp 1, lock bits 0 (register `0x0000811800dd80e0`) | ✓ [M, tester, 27.11.]: MMIO PL1 28 → 23 W, package 28.0 → 23.0 W, only the PL1 field changed, restore bit-identical, 27.9 W again | **in the table since 28.11.2026** (maintainer) |
 | Pro 8 (`Surface_Pro_8_1983`) | tigerlake | ✓ | ✓ (re-checked in the drivers 28.11., `research/15` 2) | ✓ [M, tester, 27.11., issue #4]: as the Pro 10 | ✓ enabled 30/60 W, PL1 clamp 1, PL2 clamp 0, lock bits 0 (register `0x000081e000dd80f0`) | ✓ [M, tester, 27.11.]: 30 → 24 W, package 29.94 → 23.94 W, only the PL1 field changed, restore bit-identical, 29.78 W again. The result names no repository commit | **in the table since 28.11.2026** (maintainer); Wi-Fi model only, the LTE model is not reported |
 | Pro 7+ | tigerlake | ✓ | ✓ | – (skipped by the kit, 25.11.) | ✓ enabled, 30/60 W [M, tester, issue #2] | – | candidate |
-| Pro 9 Intel | alderlake | ✓ | ✓ | – (headers missing on the tester's image, 28.11., issue #7) | ✓ enabled 30/60 W (register `0x000081e000dd80f0`) [M] | – | candidate |
+| Pro 9 Intel (`Surface_Pro_9_for_Business_2038`) | alderlake | ✓ | ✓ | ✓ [M, tester's summary, 09.12.2026, issue #7]: zone equals the register, energy counter counts, unload bit-identical | ✓ enabled 30/60 W (register `0x000081e000dd80f0`) [M, 28.11.] | ✓ [M, tester's summary, 09.12.]: MMIO PL1 23 W, package 23.0 W, restored | candidate; the full report with the register values is needed before an entry |
 | others | see `research/15` 2 | ✓ | ✓ | – | – | – | no report yet |
+Runs of 07.12.2026 [M, testers, issues #3, #4]: S5 also wrote PL2 and the PL1 window. Pro 8: register `0x000081e000dd80f0` → `0x000080f0001b80c0` (24/30 W, 7.995 s) → restored bit-identical, package 29.94 → 23.95 W. Pro 10: `0x0000811800dd80e0` → `0x000080e0001b80b8` (23/28 W, 7.995 s) → restored, 28.0 → 23.0 W.
+
 For the Pro 8 and Pro 10 entries the code version: taken as `0ac2dd5`, the commit that was current when the results were posted (maintainer's decision, 28.11.2026); the results themselves say "local changes" (Pro 10) and name no commit (Pro 8). Items 1 and 2 were re-checked in both packages' drivers on 28.11.2026. A table entry only lets the module load without `unsafe_platform`: it stays read-only without `allow_write=1` and has no alias.
 ### 6.3 Developer override
 `unsafe_platform=<type>` lets a tester load the module on a device without an entry, to collect items 3–5. The MCHBAR check stays; the kernel is tainted; on any recent Intel machine whose MCHBAR equals the constant the zone would be created, so the parameter is used only by the maintainer and by the tester kit's unlock chain (decision 27.11.2026, `tester-kit.md` 6.2, which replaces "named testers only"; until its module stages for testers are built, the kit loads read only). The chain does not add a device to the table (6.1 stays). The module's parameter text still says "Developers only". Kit reports go to the device issues of this repository.
@@ -132,6 +134,8 @@ For the Pro 8 and Pro 10 entries the code version: taken as `0ac2dd5`, the commi
     is off by default. The SB3's installation has none [M]; the upstream example file matches no real machine. Files shipped by
     other distributions or written by users are not checked [H].
   - The testers of the Pro 8 and Pro 10 run thermald with `--adaptive`, without `--workaround-enabled` [M, kit reports 28.11.2026].
+  - Confirmed in sysfs on the Pro 8 and Pro 10 [M, kit reports 07.12.2026]: no INT3400 device or driver, no data vault, no `/dev/acpi_thermal_rel`, and in
+    `/etc/thermald` only `thermal-cpu-cdev-order.xml`.
   - So on these devices thermald is expected neither to write the zone nor to disable the MSR zone. The installed binaries being exactly the read source is [H].
 - **The daemon** uses the zone as specified in `kernel-mmio-daemon.md` (KM-9): the MMIO zone for PL1, PL2 and the PL1 window when it is writable, else the MSR zone, never
   both for the same limit. The daemon never loads the module and never sets `allow_write`.
@@ -188,7 +192,8 @@ Done on the SB3 24.11.2026: warm restart after a write (firmware value back); mo
 - Whether the upstream form bounds the values (5.6); in-tree form (9); the exact `Assisted-by` format in mainline (KM-10).
 - Autoload: the prototype has no alias; load it by hand (linux-surface form: section 9). Exception (04.12.2026, plan L9): the beta installation loads it by name at every start of the daemon.
 - Before the linux-surface patch (plan D13), to be closed and not only named:
-  - Pro 8: PL2 and the PL1 window have never been written. Stage S5 of the kit writes them since 06.12.2026 (spec `tester-kit.md` 6.5); SB3, 07.12.2026 [M]: PL2 61 → 25 W and the window 28 s → 7.995 s were written through the kit, each changing only its field, and came back at the unload. The whole chain passed on the SB3 the same day; Pro 8 and Pro 10 follow.
-  - Hibernation and S3 (5.7).
-  - thermald (checked 05.12.2026, section 7): on the table devices it is expected to leave the zone alone. To confirm on a Pro 8 and a Pro 10 [H]: no INT3400
-    device in sysfs and no `thermal-conf.xml` that matches. The kit's report names both since 06.12.2026 (`tester-kit.md` 9.1, `software.thermal_framework`); on the SB3 it reports no INT3400 device, no driver, no data vault, no `/dev/acpi_thermal_rel` and in `/etc/thermald` only `thermal-cpu-cdev-order.xml` [M, 07.12.2026].
+  - PL2 and the PL1 window: written and read back on the SB3, Pro 8 and Pro 10 (07.12.2026, 6.2). Closed.
+  - Hibernation (5.7): no test before the patch (maintainer, 10.12.2026). Expected: the register holds the firmware value afterwards, until the daemon
+    writes again [H].
+  - S3 (5.7).
+  - thermald (section 7): no INT3400 device and no matching configuration file on the Pro 8 and Pro 10 [M, 07.12.2026]. Closed.

@@ -75,5 +75,6 @@ thermald must not run next to the daemon (`Conflicts=`) (`../specs/kernel-mmio-r
 
 ## 7. User-space writes to PL3 are logged by the kernel
 On the SB3 (7.3.6-1-surface) the kernel logs "msr: Write to unrecognized MSR 0x615 by surface-powerd …, tainting CPU_OUT_OF_SPEC" when the daemon writes
-PL3 through the `msr` device (two such lines in one boot's log) [M, 27.11.2026, tester kit run]. So a machine on which the daemon has written PL3 is already
+PL3 through the `msr` device (two such lines in one boot's log) [M, 27.11.2026, tester kit run]. A Pro 10 on the same kernel logs
+the same lines [M, tester kit run 07.12.2026, issue #3]. So a machine on which the daemon has written PL3 is already
 tainted; a test that looks for new taint has to compare with the state before it. Relevant for the kernel path of PL3 (plan D6, E5).

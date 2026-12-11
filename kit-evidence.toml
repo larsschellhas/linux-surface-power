@@ -74,7 +74,7 @@ sku = "Surface_Pro_10_for_Business_2079"
 model = "Surface Pro 10 for Business"
 platform = "meteorlake"
 issue = 3
-note = "27.11.2026, firmware MMIO copy enabled; code taken as 0ac2dd5"
+note = "27.11.2026, firmware MMIO copy enabled; code taken as 0ac2dd5. Again on 07.12.2026 with PL2 and the PL1 window"
 
 [[passed]]
 stage = "S1"
@@ -114,7 +114,7 @@ sku = "Surface_Pro_8_1983"
 model = "Surface Pro 8"
 platform = "tigerlake"
 issue = 4
-note = "27.11.2026, firmware MMIO copy enabled; code taken as 0ac2dd5"
+note = "27.11.2026, firmware MMIO copy enabled; code taken as 0ac2dd5. Again on 07.12.2026 with PL2 and the PL1 window"
 
 [[passed]]
 stage = "S1"
@@ -147,3 +147,27 @@ model = "Surface Pro 9"
 platform = "alderlake"
 issue = 7
 note = "28.11.2026"
+
+[[passed]]
+stage = "S3"
+sku = "Surface_Pro_9_for_Business_2038"
+model = "Surface Pro 9"
+platform = "alderlake"
+issue = 7
+note = "09.12.2026, from the tester's summary; firmware MMIO copy enabled"
+
+[[passed]]
+stage = "S4"
+sku = "Surface_Pro_9_for_Business_2038"
+model = "Surface Pro 9"
+platform = "alderlake"
+issue = 7
+note = "09.12.2026, from the tester's summary; firmware MMIO copy enabled"
+
+[[passed]]
+stage = "S5"
+sku = "Surface_Pro_9_for_Business_2038"
+model = "Surface Pro 9"
+platform = "alderlake"
+issue = 7
+note = "09.12.2026, from the tester's summary; firmware MMIO copy enabled"

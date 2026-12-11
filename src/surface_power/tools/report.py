@@ -362,8 +362,8 @@ def main(argv=None, fan_transport=None, ec_transport=None) -> int:
     elif prof.tested:
         lines.append("default mode: control (tested profile)")
     else:
-        lines.append("default mode: dry-run (untested profile: control only with `surface-powerd --control`, as the "
-                     "control unit surface-powerd.service starts it)")
+        lines.append("default mode: dry-run (untested profile: control only with `surface-powerd --control`; "
+                     "surface-powerd.service as packaged does not pass it)")
     who = "" if os.geteuid() == 0 else " (as this user; run the report as root for the daemon's answer under its unit)"
     if d is None:
         lines.append(f"ready for control: no, the daemon would stay idle: {idle}")
