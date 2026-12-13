@@ -67,6 +67,17 @@ class BaseDetachTest(unittest.TestCase):
     def log(self):
         return self.out.getvalue()
 
+    def test_input_paths_are_on_by_default_and_can_be_turned_off(self):
+        d = self.start()
+        self.assertEqual((d.platform.dptf_fds, d.posture.lid_evdev), (True, True))
+        d.stop()
+        d = self.start("--no-dptf-fds", "--no-lid-evdev")
+        self.assertEqual((d.platform.dptf_fds, d.posture.lid_evdev), (False, False))
+        d.stop()
+        d = self.start("--experimental-dptf-fds", "--experimental-lid-evdev")     # old units keep starting
+        self.assertEqual((d.platform.dptf_fds, d.posture.lid_evdev), (True, True))
+        d.stop()
+
     # --- B13-1, B13-15: detach while running ---
     def test_b13_1_detach_is_absent_not_lost(self):
         self.fs.add_base_sensors()

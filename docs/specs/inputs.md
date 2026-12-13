@@ -1,6 +1,6 @@
 # Spec: input adapters
 
-Version 0.11, 08.12.2026 (0.11: opt-in DPTF and lid experiments; 0.10: reader states and source selection clarified; 0.9: section 7.3, `1FB53D4C/31` keeps its last value too, B25; 0.8: section 7.2, the platform profile and the power source keep their last value too; 0.7: a temperature sensor that cannot be read keeps its last value, section 7.1; two statements marked as not implemented; 0.6: a detached base battery is not asked, B14; posture 2 measured; 0.3: base sensors absent and looked up again, B13; 0.4: section 5 checked in the SB3 display client, G1; 0.5: measured under Windows, no nits estimate). Implements FR-I1 – FR-I8, NFR-11. Tests: AC-I1 – AC-I3. Markers as in `blob-format.md`.
+Version 0.12, 13.12.2026 (0.12: kept DPTF descriptors and the lid switch are the default, sections 4 and 6; 0.11: opt-in DPTF and lid experiments; 0.10: reader states and source selection clarified; 0.9: section 7.3, `1FB53D4C/31` keeps its last value too, B25; 0.8: section 7.2, the platform profile and the power source keep their last value too; 0.7: a temperature sensor that cannot be read keeps its last value, section 7.1; two statements marked as not implemented; 0.6: a detached base battery is not asked, B14; posture 2 measured; 0.3: base sensors absent and looked up again, B13; 0.4: section 5 checked in the SB3 display client, G1; 0.5: measured under Windows, no nits estimate). Implements FR-I1 – FR-I8, NFR-11. Tests: AC-I1 – AC-I3. Markers as in `blob-format.md`.
 
 ## 1. Interface
 - **Adapter role:** each adapter owns one or more device input channels (`GUID/channel`). On `read(now_ms)` it returns `{channel: value | None}` in blob units. `None` means invalid.
@@ -85,10 +85,15 @@ detached gives mode 0 with base state 0 (posture 3), and the display attached th
 
 The SB3 15" blob reads only posture 1, through the PL1 and dGPU posture tables. Laptop, the normal case, gives 30 W, which does not limit.
 
-**Experimental daemon option** `--experimental-lid-evdev`: query the kernel's event-maintained `SW_LID` state each cycle from the ACPI Lid Switch input
-device. Reconcile with the ACPI reading at startup, after resume and every 10 s. On disagreement or an ioctl failure, use normal ACPI polling
-and retry the input device at the next check. Device mode still comes from DTX. Check open and close while awake, detach/reattach, and a
-suspend/resume cycle on the reference device before using this path by default.
+**Lid source (default since 13.12.2026, maintainer [D]; `--no-lid-evdev` turns it off):** the daemon queries the kernel's event-maintained
+`SW_LID` state each cycle from the input device `Lid Switch` of the ACPI button driver and reconciles it with the ACPI reading
+(`/proc/acpi/button/lid`) at start, after resume and every 10 s. Without exactly one such device, without access to it, on an ioctl failure or
+on a disagreement it reads ACPI each cycle and tries the device again at the next check; a wrong switch state is therefore used for at most
+10 s. Device mode still comes from DTX. It reads no key or event stream. It is opened only where the blob reads the posture or the lid.
+- **Evidence [M, SB3 15" only]:** 1.13 ms of CPU per cycle saved (dry-run); lid close and open reached posture 2 and 1 within one cycle, and a
+  suspend and a base detach passed (dry-run, 08.12.2026); control since 08.12.2026 without a finding (long-term runs 5 and 6, on AC).
+  Whether other devices have the input device, and whether it agrees with ACPI there, is not shown [H]; `surface-power-report` prints the
+  comparison (`tools.md` 3).
 
 ## 5. Display brightness (FR-I7)
 - **Use:** channel 41 enters PL4 only, through the estimated display power. Linux has no nits value.
@@ -156,14 +161,14 @@ The same payload also arrives as an EC event on some devices (surface-aggregator
      It can mix the kernel and debug sources across batteries. Battery attributes are read each poll. The adapter rating has its own refresh and retry timing.
   2. **The debug character device `/dev/surface/aggregator`.** This is interim: it needs root and the `surface_aggregator_cdev` module. Without either transport, these channels are invalid and the result is the Windows fallback (psys 23 / 34.5 W on the SB3, `engine.md` 7).
 
-**Experimental daemon option** `--experimental-dptf-fds`: reuse read-only descriptors for the battery attributes only. Check each attribute
-directory before and after the read batch, reopen on replacement or read failure, and release the descriptors on sleep and stop. A replacement
-during the batch triggers fresh path reads. Adapter rating and the debug-device fallback keep their normal behaviour.
+**Kept descriptors (default since 13.12.2026, maintainer [D]; `--no-dptf-fds` turns it off):** the daemon reuses read-only descriptors for the
+kernel's battery attributes. It checks each attribute directory before and after the read batch, reopens on replacement or read failure, and
+releases the descriptors on sleep and stop; a replacement during the batch triggers fresh path reads. Without the attributes nothing changes;
+the adapter rating and the debug-device fallback keep their normal behaviour. Evidence [M, SB3 15" only, 08.12.2026]: detach, reattach and
+resume passed (dry-run), 0.22 ms of CPU per cycle saved.
 
-**SB3 test:** run the daemon from the worktree in dry-run with private runtime and state directories. Compare the default, each flag on its own,
-and both flags together. In `status.json`, `experimental_inputs.dptf_open_fds` shows how many battery descriptors are open and
-`experimental_inputs.lid_evdev_open` indicates whether the switch device is open. Check that the base battery loses its readings on detach,
-has current readings again on reattach and after resume, and that posture follows opening and closing within one cycle.
+`status.json` shows both under `input_paths`: `dptf_open_fds` (open battery descriptors) and `lid_evdev_open` (the switch device is open).
+Both options were opt-in as `--experimental-dptf-fds` and `--experimental-lid-evdev`; these names are still accepted and have no effect.
 
 ## 7. Polling and cost (NFR-4)
 - **Sensors:** sysfs reads once per second. EC requests as in 6. No busy waiting.

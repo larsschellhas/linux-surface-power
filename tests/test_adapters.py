@@ -109,7 +109,7 @@ class InputsTest(unittest.TestCase):
         self.fs.write("proc/acpi/button/lid/LID0/state", "state:      open")
         self.assertEqual(p.read(0)[POSTURE], 1)
 
-    def test_experimental_lid_reads_the_switch_each_tick_and_rechecks_acpi(self):
+    def test_lid_switch_is_read_each_tick_and_rechecked_against_acpi(self):
         p = inputs.Posture(self.fs.root, dtx_mode=lambda: 1, lid_evdev=True)
         path = "proc/acpi/button/lid/LID0/state"
         with (mock.patch.object(inputs, "_open_lid_switch", return_value=19) as opener,
@@ -127,6 +127,36 @@ class InputsTest(unittest.TestCase):
             self.assertEqual(p.read(13000)[POSTURE], 1)  # unplugged input node: immediate fallback
             self.assertEqual(opener.call_count, 2)
             self.assertEqual(close.call_count, 2)
+
+    def add_lid_switch(self, index=0):
+        self.fs.write(f"sys/class/input/event{index}/device/name", "Lid Switch")
+        self.fs.write(f"sys/class/input/event{index}/device/capabilities/sw", "1")
+
+    def test_lid_without_a_usable_switch_device_reads_acpi(self):
+        path = "proc/acpi/button/lid/LID0/state"
+        self.fs.write(path, "state: closed")
+        p = inputs.Posture(self.fs.root, dtx_mode=lambda: 1, lid_evdev=True)
+        self.assertEqual(p.read(0)[LID], 2)                       # no input device at all
+        self.fs.write(path, "state: open")
+        self.assertEqual(p.read(1000)[LID], 1)                    # ACPI is then read every cycle, not every 10 s
+        self.add_lid_switch(0)
+        self.add_lid_switch(1)
+        self.assertIsNone(inputs._open_lid_switch(self.fs.root))  # two candidates: neither
+        self.assertEqual(p.read(10000)[LID], 1)
+        self.assertIsNone(p.lid_fd)
+
+    def test_lid_report_line(self):
+        self.fs.write("proc/acpi/button/lid/LID0/state", "state: open")
+        self.assertIn("0 input devices", inputs.lid_report(self.fs.root))
+        self.add_lid_switch()
+        self.assertIn("not read", inputs.lid_report(self.fs.root))  # no /dev node on the fake machine
+        with (mock.patch.object(inputs, "_open_lid_switch", return_value=19),
+              mock.patch.object(inputs, "_lid_switch_open", side_effect=[True, False, OSError()]),
+              mock.patch.object(inputs.os, "close") as close):
+            self.assertTrue(inputs.lid_report(self.fs.root).endswith("reads open, ACPI reads open: agree"))
+            self.assertTrue(inputs.lid_report(self.fs.root).endswith("reads closed, ACPI reads open: DISAGREE"))
+            self.assertIn("not read", inputs.lid_report(self.fs.root))
+            self.assertEqual(close.call_count, 3)
 
     def test_platform_power(self):
         tr = FakeTransport()
@@ -179,7 +209,7 @@ class InputsTest(unittest.TestCase):
         self.assertFalse(pp.needs_cdev)
         self.assertEqual(pp.cdev_channels(), set())
 
-    def test_experimental_dptf_descriptors_follow_replacement_detach_and_resume(self):
+    def test_dptf_descriptors_follow_replacement_detach_and_resume(self):
         class NoEc:
             def request(self, *args):
                 return None

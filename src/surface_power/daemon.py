@@ -76,10 +76,13 @@ def parse_args(argv=None):
     ap.add_argument("--allow-partial-outputs", action="store_true",
                     help="control even if some outputs of the blob have no Linux path (field tests only)")
     ap.add_argument("--no-ec", action="store_true", help="do not send EC requests (platform power data stays invalid)")
-    ap.add_argument("--experimental-dptf-fds", action="store_true",
-                    help="keep sysfs descriptors open for battery DPTF attributes")
-    ap.add_argument("--experimental-lid-evdev", action="store_true",
-                    help="read the kernel lid switch state with periodic ACPI verification")
+    ap.add_argument("--no-dptf-fds", action="store_true",
+                    help="open the battery DPTF attributes at every read instead of keeping them open")
+    ap.add_argument("--no-lid-evdev", action="store_true",
+                    help="read the lid from ACPI at every cycle instead of the kernel lid switch")
+    # Both paths were opt-in under these names until 13.12.2026; still accepted, so that units which pass them keep starting.
+    ap.add_argument("--experimental-dptf-fds", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--experimental-lid-evdev", action="store_true", help=argparse.SUPPRESS)
     return ap.parse_args(argv)
 
 
@@ -172,8 +175,8 @@ class Daemon:
         # Inputs.
         transport = _NoTransport() if args.no_ec else ec_transport
         dtx = (lambda: None) if root != "/" else inp.dtx_device_mode
-        self.platform = inp.PlatformPower(root, transport=transport, dptf_fds=args.experimental_dptf_fds)
-        self.posture = inp.Posture(root, dtx, lid_evdev=args.experimental_lid_evdev)
+        self.platform = inp.PlatformPower(root, transport=transport, dptf_fds=not args.no_dptf_fds)
+        self.posture = inp.Posture(root, dtx, lid_evdev=not args.no_lid_evdev)
         self.battery_ec = inp.BatteryEcState(root, transport=transport)
         if not args.no_ec:
             self.platform.log = self.battery_ec.log = self.log
@@ -823,14 +826,8 @@ class Daemon:
             status["inputs_absent"] = sorted(str(r) for r in self.reader.absent)
         if self.reader.held:
             status["inputs_held"] = sorted(str(r) for r in self.reader.held)
-        if self.args.experimental_dptf_fds or self.args.experimental_lid_evdev:
-            status["experimental_inputs"] = {}
-            if self.args.experimental_dptf_fds:
-                status["experimental_inputs"]["dptf_open_fds"] = sum(
-                    len(group.fds) for group in self.platform.dptf_attributes.values()
-                )
-            if self.args.experimental_lid_evdev:
-                status["experimental_inputs"]["lid_evdev_open"] = self.posture.lid_fd is not None
+        status["input_paths"] = {"dptf_open_fds": sum(len(g.fds) for g in self.platform.dptf_attributes.values()),
+                                 "lid_evdev_open": self.posture.lid_fd is not None}
         if self.rapl:
             status["rapl_copies"] = {k: (v.describe() if isinstance(v, (rapl_copies.Copy, rapl_copies.ZoneCopy)) else v) for k, v in self.rapl.items()
                                      if k != "unit_w"}

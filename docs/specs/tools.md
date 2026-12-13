@@ -47,6 +47,8 @@ Prints a short text that contains no blob content and no serial numbers:
 - with `--with-ec` (root): whether the `0x53` and DPTF requests answer, and through the debug device their values;
 - with `--with-ec`, where the blob reads SAM temperature sensors and the kernel has no sensor node (DV-10): the read-only sensor probe (mask, names,
   temperatures; `tester-kit.md` 1); `--probe-sensors` forces it on a device with the node. The probe is not an input source of the daemon;
+- where the blob reads the posture or the lid: one line that compares the lid switch input device with ACPI (`inputs.md` 4): how many
+  devices are named `Lid Switch`, and, if the one can be read (root), whether it agrees; only "open" or "closed" is printed;
 - the PL1/PL2 copies: presence of 00:04.0 and of `intel-rapl-mmio`, the PL path the daemon would choose at its start with the reason (`kernel-mmio-daemon.md` 2),
   the MMIO copy (register as root, else the zone, else why it is not readable) and the MSR copy; on an AMD CPU only "not applicable";
 - running writers (thermald, tuned, TLP, power-profiles-daemon) with what each of them changes (ppd: platform profile and EPP/EPB, not the power limits [M]);

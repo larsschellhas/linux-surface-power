@@ -213,6 +213,8 @@ def main(argv=None, fan_transport=None, ec_transport=None) -> int:
     # EC power data (spec inputs 6): from the kernel attributes if present, else only through the debug device. Only what the
     # blob reads is asked for: a command the device does not know times out (kernel#195).
     wanted = set(graph.inputs)
+    if wanted & {inp.ChannelRef(inp.POSTURE, 1), inp.ChannelRef(inp.LID, 1)}:
+        lines.append(inp.lid_report(root))
     pp = inp.PlatformPower(root, transport=ec_transport)
     pp.restrict(wanted)
     be = inp.BatteryEcState(root, transport=ec_transport)

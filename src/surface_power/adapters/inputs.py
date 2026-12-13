@@ -425,10 +425,15 @@ def dtx_device_mode() -> int | None:
         os.close(fd)
 
 
+def _lid_switch_events(root: str) -> list[str]:
+    """The sysfs directories of the input devices named `Lid Switch` (the kernel's ACPI button driver)."""
+    events = glob.glob(os.path.join(root, "sys/class/input/event*"))
+    return [p for p in events if _read(os.path.join(p, "device/name")) == "Lid Switch"]
+
+
 def _open_lid_switch(root: str) -> int | None:
     """Open only the ACPI Lid Switch input device, with no keyboard/event-stream reads."""
-    events = glob.glob(os.path.join(root, "sys/class/input/event*"))
-    candidates = [p for p in events if _read(os.path.join(p, "device/name")) == "Lid Switch"]
+    candidates = _lid_switch_events(root)
     if len(candidates) != 1:
         return None
     event = candidates[0]
@@ -458,6 +463,39 @@ def _lid_switch_open(fd: int) -> bool:
     return not bool(bits[0] & 1)                          # SW_LID set means closed
 
 
+def _acpi_lid_open(root: str) -> bool | None:
+    for p in sorted(glob.glob(os.path.join(root, "proc/acpi/button/lid/*/state"))):
+        text = _read(p) or ""
+        if "open" in text:
+            return True
+        if "closed" in text:
+            return False
+    return None
+
+
+def lid_report(root: str = "/") -> str:
+    """One line for the report: the lid switch input device against ACPI, both read once (spec inputs 4)."""
+    words = {True: "open", False: "closed", None: "no state"}
+    acpi = _acpi_lid_open(root)
+    found = len(_lid_switch_events(root))
+    if found != 1:
+        return f"lid switch: {found} input devices named `Lid Switch`; the daemon reads ACPI ({words[acpi]})"
+    state = None
+    fd = _open_lid_switch(root)
+    if fd is not None:
+        try:
+            state = _lid_switch_open(fd)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    if state is None:
+        return f"lid switch: input device found but not read (needs root and SW_LID); ACPI reads {words[acpi]}"
+    if acpi is None:
+        return f"lid switch: reads {words[state]}; ACPI has no state"
+    return f"lid switch: reads {words[state]}, ACPI reads {words[acpi]}: {'agree' if state == acpi else 'DISAGREE'}"
+
+
 class Posture(Source):
     """Posture 1-5 from the dtx device mode and the lid (spec inputs 4), and the lid state (1 open, 2 closed)."""
 
@@ -480,16 +518,8 @@ class Posture(Source):
             self.lid_fd = None
         self.next_acpi_ms = 0
 
-    def _lid_open(self) -> bool | None:
-        for p in sorted(glob.glob(os.path.join(self.root, "proc/acpi/button/lid/*/state"))):
-            text = _read(p) or ""
-            if "open" in text:
-                return True
-            if "closed" in text:
-                return False
-        return None
-
-    def _experimental_lid(self, now_ms: int) -> bool | None:
+    def _switch_lid(self, now_ms: int) -> bool | None:
+        """The kernel lid switch, checked against ACPI at start, after resume and every 10 s (spec inputs 4)."""
         check_acpi = now_ms >= self.next_acpi_ms
         if check_acpi and self.lid_fd is None:
             self.lid_fd = _open_lid_switch(self.root)
@@ -502,7 +532,7 @@ class Posture(Source):
                 check_acpi = True
         if not check_acpi and state is not None:
             return state
-        acpi = self._lid_open()
+        acpi = _acpi_lid_open(self.root)
         if acpi is not None and state is not None and acpi != state:
             self.close()
         if check_acpi:
@@ -510,7 +540,7 @@ class Posture(Source):
         return acpi if acpi is not None else state
 
     def read(self, now_ms):
-        lid = self._experimental_lid(now_ms) if self.lid_evdev else self._lid_open()
+        lid = self._switch_lid(now_ms) if self.lid_evdev else _acpi_lid_open(self.root)
         mode = self.dtx_mode()
         pair = self.MAP.get(mode, self.MAP[None])
         lid_closed = lid is False
