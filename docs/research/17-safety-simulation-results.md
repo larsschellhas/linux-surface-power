@@ -1,8 +1,9 @@
 # Safety simulation: results per device profile (B7, gate R6)
 
-Latest full run: 13.12.2026 (25 min), code state `main` at `e124f28`, criteria `../requirements/acceptance-criteria.md` 0.7 (0.7 changes
+Latest full run: 13.12.2026 (25 min), code state `main` at `f91d653`, criteria `../requirements/acceptance-criteria.md` 0.7 (0.7 changes
 no AC-R criterion), tool `scripts/safety-sim.py` (`../specs/tools.md`), PyPy 3.11 inside a bubblewrap jail, every result computed afresh
-(`--fresh`). Earlier full runs: 01.12.2026 (27 min) and 02.12.2026 with the fake NVML and the hold of `1FB53D4C/31`. The full reports quote
+(`--fresh`). Earlier full runs: 01.12.2026 (27 min), 02.12.2026 with the fake NVML and the hold of `1FB53D4C/31`, and 13.12.2026 on `e124f28`
+(before the kept descriptors and the lid switch became the default; same verdicts and numbers of checks as the latest run). The full reports quote
 values computed from the Windows blobs and stay in `docs/research/raw/` (git-ignored); this page holds the verdicts only.
 
 ## What a verdict says
@@ -47,17 +48,17 @@ their NVML inputs did not exist on the fake machine, B24).
 | `surface-pro-8.toml` | `Smf_LTE_66.1.0.17.bin` | pass |
 | `surface-pro-8.toml` | `Smf_WIFI_66.0.0.38.bin` | pass |
 
-All 33 blobs pass (full fresh run 13.12.2026; also 02.12.2026). Against the report of the evening of 01.12.2026, verdicts and numbers of
+All 33 blobs pass (full fresh runs of 13.12.2026; also 02.12.2026). Against the report of the evening of 01.12.2026, verdicts and numbers of
 checks are the same per blob and criterion, except for the two Laptop Studio dGPU blobs. These two
 were incomplete in the runs of 01.12.2026 (the daemon refused control on the fake machine for want of NVML). With the fake NVML they
 failed AC-R5 on one finding of the daemon, not of the blob: it did not hold `1FB53D4C/31` (on battery) when the Mains supply became
 unreadable and wrote the blob's fallback at once, PL4 150 W against 134.169 W unthrottled (Studio 2, slider 1, AC) and 120 W against
 61.088 W (Studio 1, slider 2, battery) [M, simulation]. Since plan B25 the daemon holds that input for 60 s like every other lost one
-(`specs/inputs.md` 7.3), and both blobs pass AC-R5 (10560 checks each), AC-R10 – AC-R15 and AC-R17. No Laptop Studio has run the change
+(`specs/inputs.md` 7.3), and both blobs pass AC-R5 (10560 checks each), AC-R10 – AC-R15 and AC-R17. No Laptop Studio has run the change.
 
 ## What it does not say
-- The daemon runs without `--experimental-dptf-fds` and `--experimental-lid-evdev`: these two input paths, in use on the reference Surface
-  Book 3, are not simulated.
+- The lid switch is not simulated: the fake machine has no switch device, so the daemon reads the lid from ACPI there. The switch path
+  is covered by unit tests and runs on the reference Surface Book 3. The battery attributes are read through the kept descriptors.
 - The thermal model is the Surface Book 3 15"'s, measured, with ranges around it. For the Surface Pro family the ranges come from the
   testers' load tests; for every other device they are wide and unmeasured [H]. A pass is no measurement on the device.
 - Fan and charging effects and the dGPU's heat are not modelled; its NVML is a fake that reports a steady 20 W and 55 °C and can fail (the blob's reaction to a hot dGPU is not exercised) [H]. A missing kernel sensor node (DV-10) is not seen, because the fake
