@@ -50,7 +50,7 @@ flowchart LR
         O0_CF2F6076["<b>SoC client (time window)</b><br/>O_CPU_AVG_TIME"]
     end
     B --> OUT0
-    subgraph OUT1["logged only"]
+    subgraph OUT1["not needed on Linux"]
         O1_0B7B5350["<b>power limits</b><br/>O_MINPWR"]
     end
     B --> OUT1
@@ -64,8 +64,8 @@ A device can be controlled only when every output of its blob is written: a blob
 |---|---|
 | Blob runs | ✓ |
 | Inputs with a Linux source | 15 of 15 |
-| Outputs written by Linux | 13 of 14 (not written: `0B7B5350/71`) |
-| Static adapter coverage complete | no |
+| Outputs written by Linux | 13 of 14; not needed on Linux: `0B7B5350/71` |
+| Static adapter coverage complete | yes |
 
 Hardware validation and rollout gates are tracked in the [project plan](../plan.md#5-rollout-matrix-per-device).
 
@@ -100,7 +100,7 @@ Hardware validation and rollout gates are tracked in the [project plan](../plan.
 | `0B7B5350/55` | O_SYS_MAX | psys PL2, platform short-term | powercap `psys/short_term` | written | 45000 / 120000 / 10000 |
 | `0B7B5350/59` | O_SYS_PEAK | PL3, platform peak with duty cycle | MSR `0x615` (root; profile opt-in where Windows' write is verified; held without EC data) | written | 65000 / 130000 / 20000 |
 | `0B7B5350/70` | O_BATT_MODE | battery mode (1 = adapter rating 0, i.e. on battery) | SAM TMP `0x1b` once when it turns 1 (EC: de-assert PROCHOT [H]), debug device | written | – |
-| `0B7B5350/71` | O_MINPWR | minimum-power flag (1 while the thermal power budget is at its floor) | – | logged only | – |
+| `0B7B5350/71` | O_MINPWR | minimum-power flag (1 while the thermal power budget is at its floor) | not needed on Linux: Windows telemetry only (heat budget at its floor), which surface-power does not send: the CPU client writes no register for it and only passes it on; the power tracker and the telemetry driver record it [C] | not needed on Linux | – |
 | `110DF2A4/1` | O_HOT | hibernate request at 2 (thermal policy of zone `TPOL`) | thermal action: hibernate, else suspend | written | – |
 | `110DF2A4/2` | O_CRT | critical shutdown request at 2 (thermal policy of zone `TPOL`) | thermal action: power off | written | – |
 | `9BBB8910/62` | O_WTMF_PARK | passive limit of zone `TPOL`, % (processor aggregator device) | cpufreq cap on all CPU policies (minimum with the other requests) | written | – |

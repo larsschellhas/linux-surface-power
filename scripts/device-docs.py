@@ -206,7 +206,8 @@ def output_info(ref: ChannelRef, platform: str = "intel", ec: bool = False, kfp:
         return (FANS.get(c, ""), *(fan_info(c, kfp) if c in fan.SPECS else
                                    ("fan or charging setting for the EC", "no Linux path (command not known)", "noplat")))
     info = OUTPUTS.get((g, c), ("", "not analysed", "–", "log"))
-    why = notneeded.static_reason(ChannelRef(next((k for k in (notneeded.MINPWR2.guid,) if k.startswith(g)), g), c), platform)
+    guid = next((ref.guid for ref in notneeded.NOT_NEEDED if ref.guid.startswith(g)), g)     # `g` is the short form
+    why = notneeded.static_reason(ChannelRef(guid, c), platform)
     if why:
         return (info[0], info[1], "not needed on Linux: " + why, "notneeded")
     if platform != "intel" and g in (LIMITS, "CF2F6076") and info[3] in ("written", "optional") and c != 201:

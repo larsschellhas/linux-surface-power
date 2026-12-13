@@ -114,7 +114,7 @@ Hardware validation and rollout gates are tracked in the [project plan](../plan.
 | `0B7B5350/70` | O_BATT_MODE | battery mode (1 = adapter rating 0, i.e. on battery) | SAM TMP `0x1b` once when it turns 1 (EC: de-assert PROCHOT [H]), debug device | written | – |
 | `110DF2A4/1` | O_HOT | hibernate request at 2 (thermal policy of zone `TPOL`) | thermal action: hibernate, else suspend | written | – |
 | `110DF2A4/2` | O_CRT | critical shutdown request at 2 (thermal policy of zone `TPOL`) | thermal action: power off | written | – |
-| `110DF2A4/3` | O_MINPWR2 | minimum-power flags (bit mask 0-7 of three controllers) | not needed on Linux: no Windows client takes it: the thermal-policy client registers channels 1 and 2 only and its policy structure has no field for it; only the power tracker records it (telemetry) [C] | not needed on Linux | – |
+| `110DF2A4/3` | O_MINPWR2 | minimum-power flags (bit mask 0-7 of three controllers) | not needed on Linux: Windows telemetry only (minimum-power flags), which surface-power does not send: no client acts on it (the thermal-policy client registers channels 1 and 2 only); the power tracker and the telemetry driver record it [C] | not needed on Linux | – |
 | `9BBB8910/62` | O_WTMF_PARK | passive limit of zone `TPOL`, % (processor aggregator device) | cpufreq cap on all CPU policies (minimum with the other requests) | written | – |
 | `9BBB8910/103` | O_MDM_SKIN | throttle request, % (100 = none) | – | logged only | 100 / 100 / 0 |
 | `9BBB8910/104` | O_MDM_MJCT | throttle request, % (100 = none) | – | logged only | – |

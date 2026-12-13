@@ -98,6 +98,8 @@ Laptop Studio 2, Laptop 7 Snapdragon and Laptop 4 AMD packages, and the engine r
 - **Power tracker:** lists it as `O_MINPWR2` among the items it records into its ETW events; no hardware access [C].
 - **Linux:** not needed: the value is recorded by Windows telemetry only. A reader of those ETW events outside the corpus cannot
   steer hardware.
+- **Addition 13.12.2026:** the search above did not include the telemetry driver. Its builds `2844d566` and `d13a1fbc` accept
+  channel 3 of this interface too and record it with the same `MinPwr` events as `0B7B5350/71` (2.7) [C]. The conclusion holds.
 
 ### 2.5 `A79674B4/509` on the Laptop Go 1, 2 and 3: clients, blobs and EC firmware (27.11.2026)
 Evidence: the SMF clients (sha256 Go 1 `68f6cffd…`, Go 2 `0a7fb974…`, Go 3 `1973365a…`) and the SAM firmware of the same driver
@@ -277,7 +279,9 @@ Hits are driver binaries only, no DLL, service or application. All hits were dec
   besides value queries to the SMF is a read of the fan speeds (SAM fan category, command `0x01`) [C]. `d13a1fbc` has the two
   `MinPwr` events and no `V2` form.
 - **In the blob** the lookup table's signal goes to the pass-through only; no controller and no other output uses it [C].
-- **Conclusion:** no Windows receiver acts on the value; it is recorded only. Linux needs no path for it.
+- **Conclusion:** no Windows receiver acts on the value; it is recorded only, by providers named `Microsoft.Surface.*.Prod`
+  [C]. Whether and when Windows uploads these records depends on its diagnostic-data settings [H]. Linux needs no path for it
+  and sends nothing (spec outputs 10, "Windows telemetry only").
 - **Not covered:** software outside the driver packages that reads Windows' recorded events [H]. It would have no influence on the
   limits of this run, only on what somebody does with the records.
 

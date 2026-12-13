@@ -1,5 +1,5 @@
 """The four remaining Pro 10 outputs (docs/research/12): PL1 time window, sensor offset, battery mode (EC request) and the
-"not needed" O_MINPWR2. Fakes only."""
+telemetry-only outputs O_MINPWR and O_MINPWR2. Fakes only."""
 import io
 import json
 import os
@@ -21,6 +21,7 @@ SOC = ChannelRef(outputs.SOC, 61)
 OFF9 = ChannelRef(fan.SEN_OFFSET_GUID, 509)
 BATT = prochot.BATT_MODE
 MIN2 = notneeded.MINPWR2
+MIN = notneeded.MINPWR
 
 
 class TimeWindowTest(unittest.TestCase):
@@ -120,8 +121,47 @@ class NotNeededTest(unittest.TestCase):
             self.assertIsNotNone(notneeded.reason(MIN2, fs.root))
             self.assertIsNone(notneeded.reason(BATT, fs.root))
             self.assertIsNone(notneeded.reason(OFF9, fs.root))
+            self.assertIsNone(notneeded.reason(MIN, fs.root))              # the evidence for 0B7B5350/71 is Intel only
+            fs.write("proc/cpuinfo", "vendor_id\t: GenuineIntel")
+            self.assertIsNotNone(notneeded.reason(MIN, fs.root))
         finally:
             fs.cleanup()
+
+    def test_telemetry_only_reasons_say_that_nothing_is_sent(self):
+        for ref in notneeded.TELEMETRY_ONLY:
+            why = notneeded.static_reason(ref)
+            self.assertIn("Windows telemetry only", why)
+            self.assertIn("surface-power does not send", why)
+
+
+class TelemetryLogTest(unittest.TestCase):
+    """A flag that Windows only records: covered for control, and one journal line per change."""
+
+    def test_control_and_log_on_change(self):
+        fs, run, state = FakeSys(), tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        try:
+            b = BlobBuilder()
+            b.input_channel(TEMP, 509, 3681, 2731)
+            b.output_channel(LIMITS, 51, 25000, 31000, 7500)
+            b.line(G["pass_through"], 1, [(SYSTEM, 1)], [(LIMITS, 51)], [25000])
+            b.line(G["pass_through"], 2, [(SYSTEM, 1)], [(LIMITS, 71)], [0])       # the slider state (5) stands in for the flag
+            path = os.path.join(run.name, "blob.txt")
+            with open(path, "w") as f:
+                f.write(b.text())
+            args = daemon.parse_args(["--root", fs.root, "--blob", path, "--run-dir", run.name, "--state-dir", state.name,
+                                      "--no-ec", "--control"])
+            out = io.StringIO()
+            d = daemon.Daemon(args, monitor.Journal(stream=out), fan_transport=_Ok())
+            self.assertEqual(d.unwritten, [])
+            self.assertEqual(d.mode, "control")
+            d.cycle(0)
+            d.cycle(1000)
+            self.assertEqual(out.getvalue().count("output 0B7B5350/71 (heat budget at its floor): 0 -> 5"), 1)
+            d.stop()
+        finally:
+            fs.cleanup()
+            run.cleanup()
+            state.cleanup()
 
 
 class _Rec:

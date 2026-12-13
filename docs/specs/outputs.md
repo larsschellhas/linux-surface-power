@@ -1,6 +1,6 @@
 # Spec: output adapters
 
-Version 0.6, 07.12.2026 (0.6: write conditions and PL3/PL4 guards clarified; 0.5: current MMIO selection and enable rules, historic measurements moved to the archive; 0.4: section 6, the stand-in raises its cap in proportion to the error, plan B22; section 7, the thermal actions after the device test, plan B23; 0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
+Version 0.7, 13.12.2026 (0.7: section 10, the category "Windows telemetry only" and `0B7B5350/71`; 0.6: write conditions and PL3/PL4 guards clarified; 0.5: current MMIO selection and enable rules, historic measurements moved to the archive; 0.4: section 6, the stand-in raises its cap in proportion to the error, plan B22; section 7, the thermal actions after the device test, plan B23; 0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
 
 ## 1. Single write path (NFR-2)
 All limit writes go through one function, `OutputStage.apply(values)`, where `values` maps a channel to its rounded engine value (`engine.md` 6). For each channel it does:
@@ -40,6 +40,7 @@ The powercap value `constraint_*_max_power_uw` is **not** used as a bound. On th
 | | 55 | psys PL2 | `intel-rapl:1/constraint_1_power_limit_uw` |
 | | 59 | PL3 | MSR 0x615, see 4 |
 | | 70 | battery mode (1 = adapter rating 0) | one SAM TMP `0x1b` request through the SSAM debug device when it turns 1 (9.9) |
+| | 71 | flag: heat budget at its floor (`O_MINPWR`) | not needed on Linux: Windows telemetry only (10) |
 | | 201 | dGPU limit | log-only (FR-O5): `nvidia-smi -pl` is not supported on the SB3 GPU [M]. Opt-in stand-in: clock cap (6, DO-1) |
 | | 205 | shared CPU + dGPU power budget (Laptop Studio 1 and 2) | log-only; no Linux path known (`../research/14-laptop-studio-dgpu.md`) |
 | | 208, 64 | dGPU current limit (Laptop Studio 2); VPU level request (Laptop Studio 2) | log-only; no Linux path known (`../research/14-laptop-studio-dgpu.md`) |
@@ -335,6 +336,14 @@ target is that text. Nothing is ever dropped silently.
 
 | Output | Reason | Scope |
 |---|---|---|
-| `110DF2A4/3` `O_MINPWR2` | no client registers it (thermal policy takes 1 and 2, its policy structure has no field for it); only the power tracker records it (telemetry) [C] | all platforms |
+| `0B7B5350/71` `O_MINPWR` | Windows telemetry only: the CPU client writes no register for it and only passes it on; the power tracker and the telemetry driver record it [C] | Intel |
+| `110DF2A4/3` `O_MINPWR2` | Windows telemetry only: no client acts on it (the thermal policy takes 1 and 2, its policy structure has no field for 3); the power tracker and the telemetry driver record it [C] | all platforms |
+
+**Windows telemetry only** is the standing category for an output whose every Windows receiver only records the value. Such an
+output is listed here, its reason starts with "Windows telemetry only" and says that surface-power does not send it. surface-power
+sends no telemetry at all: the daemon's unit has no network (`PrivateNetwork=yes`, `RestrictAddressFamilies=AF_UNIX`). The only
+trace on Linux is one journal line per change of the value (`output <ref> (<what>): <old> -> <new>`), for tester reports [D].
+An entry needs the complete search: the interface GUID in every file of the driver package, and every hit read in the decompiled
+driver. A receiver that only passes the value on counts as recording only if everything it passes it to does.
 
 Details and checked drivers: `../research/12-remaining-outputs.md`. New entries need the same evidence.

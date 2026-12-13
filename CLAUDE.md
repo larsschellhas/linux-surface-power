@@ -42,6 +42,8 @@ Learned from the reviews of linux-surface/kernel#190, #195 and linux-surface/lin
   re-checked in the driver, in the blob or with an engine cross-check.
 - "Not needed" for an output only after a complete search over all driver binaries; an output without effect is implausible
   until shown otherwise.
+- An output that Windows only records for its telemetry is marked "Windows telemetry only" (spec outputs 10, `adapters/notneeded.py`),
+  with the statement that surface-power does not send it. The project sends no telemetry.
 
 ## Kernel changes
 - Every proposed kernel change must be proven 100 %: command, instance, payload, affected devices. No PR and no commit to post with

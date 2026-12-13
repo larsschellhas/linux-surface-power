@@ -48,3 +48,6 @@ A name says what Windows calls the channel, not what a driver does with it, and 
 A channel for which the CPU client has no register can still have several receivers: the client itself (to pass it on), the power
 tracker and the telemetry driver. Before calling an output unneeded, search its interface GUID in every file of the complete driver
 package, not only in the drivers already decompiled [C, the telemetry driver had been missed for channel 71].
+
+An output that all of its receivers only record is listed as "Windows telemetry only" ([spec outputs 10](../specs/outputs.md#10-outputs-that-need-no-linux-path-adaptersnotneededpy)).
+Two are known: `0B7B5350/71` and `110DF2A4/3` [C].

@@ -8,12 +8,23 @@ import os
 
 from ..loader.model import ChannelRef
 
+MINPWR = ChannelRef("0B7B5350-BB8C-4459-8D4A-A75C57073801", 71)
 MINPWR2 = ChannelRef("110DF2A4-5995-473C-92FD-3CAC40EE2E6C", 3)
 
-# ref -> (short reason, intel_only). Intel-only: the evidence comes from the Intel SoC client; AMD and Qualcomm clients are not analysed.
+# Telemetry only: every Windows receiver only records the value for Windows' diagnostic data. surface-power does not record it for
+# anybody and sends no telemetry. ref -> (what the value is, evidence, intel_only).
+# Intel-only: the evidence comes from the Intel SoC client; AMD and Qualcomm clients are not analysed.
+TELEMETRY_ONLY: dict[ChannelRef, tuple[str, str, bool]] = {
+    MINPWR: ("heat budget at its floor", "the CPU client writes no register for it and only passes it on; the power tracker and "
+             "the telemetry driver record it", True),
+    MINPWR2: ("minimum-power flags", "no client acts on it (the thermal-policy client registers channels 1 and 2 only); the power "
+              "tracker and the telemetry driver record it", False),
+}
+
+# ref -> (short reason, intel_only). Other outputs without a Linux path are added here with their own reason.
 NOT_NEEDED: dict[ChannelRef, tuple[str, bool]] = {
-    MINPWR2: ("no Windows client takes it: the thermal-policy client registers channels 1 and 2 only and its policy structure has "
-              "no field for it; only the power tracker records it (telemetry) [C]", False),
+    ref: (f"Windows telemetry only ({what}), which surface-power does not send: {evidence} [C]", intel_only)
+    for ref, (what, evidence, intel_only) in TELEMETRY_ONLY.items()
 }
 
 

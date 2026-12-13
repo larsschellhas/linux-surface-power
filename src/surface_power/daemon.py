@@ -371,6 +371,7 @@ class Daemon:
         self.series = monitor.Series(args.state_dir, self._series_columns())
         self.ctl_states = {c.line.id: c.state for c in self.graph.controllers}
         self.last_slider = None
+        self.recorded_last: dict = {}           # telemetry-only outputs: the last value logged
         self.results = {}
         self.values = {}
         self.before_pause = None
@@ -614,6 +615,16 @@ class Daemon:
                                  f"(x {xs}, U {c.u / 1000:.2f} W)")
                 self.ctl_states[c.line.id] = c.state
 
+    def _log_recorded(self, rounded) -> None:
+        """Outputs that Windows only records (spec outputs 10): one journal line per change. Local only, nothing is sent."""
+        for ref, (what, _, _) in notneeded.TELEMETRY_ONLY.items():
+            if ref not in self.not_needed or ref not in rounded:
+                continue
+            old, new = self.recorded_last.get(ref, 0), rounded[ref]
+            if new != old:
+                self.log("info", f"output {ref} ({what}): {old} -> {new}")
+                self.recorded_last[ref] = new
+
     # --- one cycle (spec supervisor 9) ---
     def cycle(self, now_ms: int) -> None:
         if self.state == "paused":
@@ -714,6 +725,7 @@ class Daemon:
             self._log_dgpu()
 
         self._log_changes()
+        self._log_recorded(rounded)
         for r in runs:
             self._series_row(r)
         self._write_status()

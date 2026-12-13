@@ -59,7 +59,7 @@ the [blob index](docs/devices/blobs/README.md) for individual configurations and
 |---|---|---|---|---|---|---|
 | [Surface Book 3 13.5"](docs/devices/surface-book-3-13.md) | Intel | 1 | yes | `classic` | present | 9 of 9 |
 | [Surface Book 3 15"](docs/devices/surface-book-3-15.md) | Intel | 1 | yes | `classic` | tested | 9 of 9 |
-| [Surface Go 3](docs/devices/surface-go-3.md) | Intel | 1 | yes | `classic` | present | 10 of 12 |
+| [Surface Go 3](docs/devices/surface-go-3.md) | Intel | 1 | yes | `classic` | present | 10 of 12 + 1 not needed |
 | [Surface Go 4](docs/devices/surface-go-4.md) | Intel | 1 | yes | `direct` | present | 11 of 13 + 1 not needed |
 | [Surface Laptop 13" (arm64)](docs/devices/surface-laptop-13.md) | Qualcomm Snapdragon (arm64) | 1 | yes | `direct` | none | 11 of 25 + 1 not needed |
 | [Surface Laptop 3 (AMD)](docs/devices/surface-laptop-3-amd.md) | AMD | 1 | yes | `classic` | present | 2 of 5 |
@@ -71,9 +71,9 @@ the [blob index](docs/devices/blobs/README.md) for individual configurations and
 | [Surface Laptop 7 (Snapdragon, arm64)](docs/devices/surface-laptop-7-snapdragon.md) | Qualcomm Snapdragon (arm64) | 2 | yes | `direct` | none | 11 of 18 + 1 not needed |
 | [Surface Laptop 7 5G for Business](docs/devices/surface-laptop-7-5g.md) | Intel | 1 | yes | `direct` | present | 15 of 19 + 1 not needed |
 | [Surface Laptop Go](docs/devices/surface-laptop-go.md) | Intel | 1 | yes | `classic` | present | 10 of 10 |
-| [Surface Laptop Go 2](docs/devices/surface-laptop-go-2.md) | Intel | 1 | yes | `direct` | present | 13 of 14 |
+| [Surface Laptop Go 2](docs/devices/surface-laptop-go-2.md) | Intel | 1 | yes | `direct` | present | 13 of 14 + 1 not needed |
 | [Surface Laptop Go 3](docs/devices/surface-laptop-go-3.md) | Intel | 1 | yes | `direct` | present | 16 of 17 + 1 not needed |
-| [Surface Laptop Studio](docs/devices/surface-laptop-studio.md) | Intel | 2 | yes | `classic` | present | 13 of 16 |
+| [Surface Laptop Studio](docs/devices/surface-laptop-studio.md) | Intel | 2 | yes | `classic` | present | 13 of 16 + 1 not needed |
 | [Surface Laptop Studio 2](docs/devices/surface-laptop-studio-2.md) | Intel | 2 | yes | `direct` | present | 17 of 25 + 1 not needed |
 | [Surface Pro 10 5G for Business](docs/devices/surface-pro-10-5g.md) | Intel | 1 | yes | `direct` | present | 16 of 20 + 1 not needed |
 | [Surface Pro 10 for Business](docs/devices/surface-pro-10.md) | Intel | 1 | yes | `direct` | present | 16 of 17 + 1 not needed |
@@ -81,7 +81,7 @@ the [blob index](docs/devices/blobs/README.md) for individual configurations and
 | [Surface Pro 11 (Snapdragon, arm64)](docs/devices/surface-pro-11-snapdragon.md) | Qualcomm Snapdragon (arm64) | 4 | yes | `direct` | none | 11 of 20 + 1 not needed |
 | [Surface Pro 12" 1st Edition (arm64)](docs/devices/surface-pro-12-1st-edition.md) | Qualcomm Snapdragon (arm64) | 1 | yes | `direct` | none | 6 of 16 + 1 not needed |
 | [Surface Pro 7+](docs/devices/surface-pro-7-plus.md) | Intel | 2 | yes | `direct` | present | 12 of 12 |
-| [Surface Pro 8](docs/devices/surface-pro-8.md) | Intel | 2 | yes | `classic` | present | 13 of 14 |
+| [Surface Pro 8](docs/devices/surface-pro-8.md) | Intel | 2 | yes | `classic` | present | 13 of 14 + 1 not needed |
 | [Surface Pro 9 (Intel)](docs/devices/surface-pro-9-intel.md) | Intel | 1 | yes | `direct` | present | 16 of 17 + 1 not needed |
 | [Surface Pro 9 5G (arm64)](docs/devices/surface-pro-9-5g.md) | Qualcomm Snapdragon (arm64) | 1 | yes | `direct` | none | 7 of 9 + 1 not needed |
 
@@ -112,6 +112,10 @@ The signing guide covers TPM-backed disk unlock.
 Review the local `surface-power-check-<model>-<date>.md` before sharing it in the public issue
 “Device report: &lt;your model&gt;”. If the GitHub CLI is logged in, the kit offers to help post the report.
 For a read-only report without root, run `PYTHONPATH=src python3 -m surface_power.tools.report`.
+
+**No telemetry.** surface-power sends nothing on its own; the daemon has no network access. Some values of the Windows
+configuration only feed Windows' telemetry. They are marked “Windows telemetry only” on the device pages: surface-power does not
+send them, and only notes their changes in the local journal. A report leaves your machine only if you post it.
 
 ### Letting the daemon control your power limits
 
