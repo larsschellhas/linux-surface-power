@@ -44,7 +44,7 @@ flowchart LR
     end
     B --> OUT1
     subgraph OUT2["logged only"]
-        O2_0B7B5350["<b>power limits</b><br/>71 not analysed"]
+        O2_0B7B5350["<b>power limits</b><br/>O_MINPWR"]
     end
     B --> OUT2
 ```
@@ -90,7 +90,7 @@ Hardware validation and rollout gates are tracked in the [project plan](../plan.
 | `0B7B5350/55` | O_SYS_MAX | psys PL2, platform short-term | powercap `psys/short_term` | written | 40500 / 84000 / 10000 |
 | `0B7B5350/59` | O_SYS_PEAK | PL3, platform peak with duty cycle | MSR `0x615` (root; profile opt-in where Windows' write is verified; held without EC data) | written | 54000 / 84000 / 20000 |
 | `0B7B5350/70` | O_BATT_MODE | battery mode (1 = adapter rating 0, i.e. on battery) | none: ACPI-EC machine, Windows calls the ACPI method `DPHT` (EC de-assert PROCHOT) | no Linux path | – |
-| `0B7B5350/71` | – | not analysed | – | logged only | – |
+| `0B7B5350/71` | O_MINPWR | minimum-power flag (1 while the thermal power budget is at its floor) | – | logged only | – |
 | `110DF2A4/1` | O_HOT | hibernate request at 2 (thermal policy of zone `TPOL`) | thermal action: hibernate, else suspend | written | – |
 | `110DF2A4/2` | O_CRT | critical shutdown request at 2 (thermal policy of zone `TPOL`) | thermal action: power off | written | – |
 | `9BBB8910/62` | O_WTMF_PARK | passive limit of zone `TPOL`, % (processor aggregator device) | cpufreq cap on all CPU policies (minimum with the other requests) | written | – |

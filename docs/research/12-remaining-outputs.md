@@ -231,6 +231,53 @@ below the TMP message queue were not read [H]. We have measured no effect on a d
   whole kelvin act; keep the last value itself (no request that reads the offset back is known) and expect that on kind A the EC
   can drop it without telling the host.
 
+### 2.7 `0B7B5350/71`: O_MINPWR on the Pro 8, Go 3, Laptop Go 2 and Laptop Studio (13.12.2026) [C]
+
+This section closes plan H1: who receives the output that the CPU client has no register for. It concerns the four devices whose
+blobs have the channel; none of them is a Pro 10.
+
+**What the blob sends.** A lookup table (`3AFD73EE`) gives 1 while the thermal power budget is at or below a threshold, else 0, and a
+pass-through writes that flag to the channel. The budget is the same signal that is one term of PL1 (channel 51): on the Pro 8, Go 3
+and Laptop Go 2 the output of the skin-temperature controller, on the Laptop Studio the lower of two controllers (iGPU blob) or a
+value picked by a multiplexer (dGPU blob). Where there is one controller, the threshold sits just above its lowest output:
+
+| Blob | Threshold (mW) | Lowest controller output (`U_min`, mW) |
+|---|---:|---:|
+| Pro 8 (Wi-Fi 66.0.0.38, LTE 66.1.0.17) | 8000 | 7505 |
+| Go 3 (74.0.0.35) | 4000 | 3500 |
+| Laptop Go 2 (79.0.0.20) | 9200 | 9000 |
+| Laptop Studio iGPU (60.0.0.74) / dGPU (60.0.0.91) | 8500 / 8000 | – |
+
+So the flag means "the heat budget is used up down to its floor". It is the single-controller predecessor of `110DF2A4/3`
+(section 2.4), which newer blobs build from three controllers.
+
+**Searched.** The interface GUID (little-endian and text forms) in every file of the four complete driver packages (unpacked with
+`msiextract`; two nested archives, `dxg_on_android.cab` and the Go 3 `update.zip` of the mobile broadband firmware, were not unpacked).
+Hits are driver binaries only, no DLL, service or application. All hits were decompiled, each build the one the packages ship:
+
+| Driver (sha256 prefix) | Devices | What it does with channel 71 |
+|---|---|---|
+| CPU client `18ed0894` | Pro 8 | takes the write; no register; stores the value and passes it to its data source for the power tracker |
+| CPU client `0d5efa50` | Go 3, Laptop Go 2, Laptop Studio | the same |
+| Power tracker `90ecc3be` | all four | lists the channel as `O_MINPWR` (category `PowerOut`) and records it |
+| Telemetry driver `2844d566` / `d13a1fbc` | all four (`d13a1fbc` Go 3) | accepts writes of channel 71 and records them |
+| SMF core `b66329ff` / `7deefa79` / `044d1072` | all four | parses the blob columns of the interface; no logic for this channel |
+| Battery `791c735f` / `4c2ced4d` / `d487b39a` | all four | registers channels 250, 300, 350, 400 of the interface only |
+| GPU power controller `f48fa2d1` | Laptop Studio | registers channels 201, 202, 205 of the interface only |
+
+- **CPU client:** the write handler computes a register value for the limit channels, sends an EC request for channel 70 and, for
+  channel 71, only stores the value in its device context. No function that reads that context uses the stored field [C: all users of
+  the context type checked]. After the write, a second callback passes channel 71 (only this channel) to the data source
+  `SptDataSource` (request `0x1faa0010`), which is the power tracker's side.
+- **Telemetry driver and power tracker:** neither imports `MmMapIoSpace` or `MmMapIoSpaceEx`, and neither writes an MSR; they cannot
+  change a limit themselves [C].
+- **Conclusion:** no Windows receiver acts on the value; it is recorded only. Linux needs no path for it.
+- **Not covered:** software outside the driver packages that reads Windows' recorded events [H]. It would have no influence on the
+  limits of this run, only on what somebody does with the records.
+
+The tracker's table names 791 channels of 21 interfaces (`O_BATT_MODE` for channel 70 fits section 2.2). It is kept in the raw
+notes; a name from it counts for a device only when that device ships the same tracker build.
+
 ## 3. Other devices
 `scripts/device-docs.py` shows, per device page, which of the four channels the blob has:
 - `CF2F6076/61` and `0B7B5350/70`: most Intel devices of 2020-2024 (Pro 7+, 8, 9, 10, Laptop 4 Intel/AMD, 5, 6, Go 1-3, Go 3/4,

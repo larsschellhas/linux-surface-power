@@ -37,3 +37,14 @@ output paths to decide whether control can start. During a run the
 [emergency rules](../specs/supervisor.md#4-emergency-rules-fr-s4-d) track monitored inputs.
 PL3 and PL4 also have a [separate output guard](../specs/outputs.md#31-holding-pl4-and-pl3-while-their-ec-inputs-are-invalid-d)
 when EC power data on their path is invalid.
+
+## Windows' own name for a channel
+
+The Surface Power Tracker driver carries a table of interface, channel, category and name: 791 rows in the build with sha256
+prefix `90ecc3be` (`0B7B5350/70` = `O_BATT_MODE`, `0B7B5350/71` = `O_MINPWR`) [C,
+[remaining outputs 2.7](../research/12-remaining-outputs.md#27-0b7b535071-o_minpwr-on-the-pro-8-go-3-laptop-go-2-and-laptop-studio-13122026-c)].
+A name says what Windows calls the channel, not what a driver does with it, and it counts only for a device that ships that build.
+
+A channel for which the CPU client has no register can still have several receivers: the client itself (to pass it on), the power
+tracker and the telemetry driver. Before calling an output unneeded, search its interface GUID in every file of the complete driver
+package, not only in the drivers already decompiled [C, the telemetry driver had been missed for channel 71].

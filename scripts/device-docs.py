@@ -128,7 +128,7 @@ OUTPUTS = {
     (LIMITS, 64): ("", "VPU power level request, 0-100 (Laptop Studio 2)", "none known", "log"),
     (LIMITS, 70): ("O_BATT_MODE", "battery mode (1 = adapter rating 0, i.e. on battery)",
                    "SAM TMP `0x1b` once when it turns 1 (EC: de-assert PROCHOT [H]), debug device", "written"),
-    (LIMITS, 71): ("", "not analysed", "–", "log"),
+    (LIMITS, 71): ("O_MINPWR", "minimum-power flag (1 while the thermal power budget is at its floor)", "–", "log"),
     (LIMITS, 201): ("", "dGPU power target (SB3: power limit; Laptop Studio: on/off request)", "clock-cap stand-in (profile option, off by default; observe-only option)", "optional"),
     (LIMITS, 205): ("", "shared CPU and dGPU power budget (via ACPI on Windows)", "none known", "log"),
     (LIMITS, 208): ("", "dGPU current limit, mA (Laptop Studio 2; meaning [H])", "none known", "log"),
