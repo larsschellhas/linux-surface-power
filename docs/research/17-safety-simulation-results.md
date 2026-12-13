@@ -6,6 +6,10 @@ no AC-R criterion), tool `scripts/safety-sim.py` (`../specs/tools.md`), PyPy 3.1
 (before the kept descriptors and the lid switch became the default; same verdicts and numbers of checks as the latest run). The full reports quote
 values computed from the Windows blobs and stay in `docs/research/raw/` (git-ignored); this page holds the verdicts only.
 
+Run for single devices, 13.12.2026 (6 min), code of `2c86a61`: the six blobs of the Pro 8, Go 3, Laptop Go 2 and Laptop Studio, after
+`0B7B5350/71` became not needed on Linux (plan H1). All pass, with the same verdicts and numbers of checks as the full run. The Pro 8
+and Laptop Go 2 blobs now start control without `--allow-partial-outputs`.
+
 ## What a verdict says
 **pass**: the blob, run with the profile's controller variant and options, violates none of AC-R1 – AC-R7, AC-R9 – AC-R15 and AC-R17
 (AC-R8, AC-R16 and part (a) of AC-R9 report only). **FAIL**: at least one of them is violated; the criterion is named.
