@@ -96,7 +96,7 @@ class PidWithSets(Block):
         self.sets: list[ParameterSet] = []
         self.cur = self.default_set
         self.state = OFF
-        self.u = 0.0                   # zeroed at boot [C]; the first evaluation overwrites it
+        self.u = 0.0                   # zeroed at boot [C]; classic keeps it in the hysteresis band (spec controller 3)
         self.buf = [0.0] * self.n      # error history, newest first
         self.counter = 0
 

@@ -1,6 +1,6 @@
 # Spec: PID controller with parameter sets
 
-Version 0.2, 07.12.2026 (controller support and runtime checks clarification). Implements FR-E1 (PID part), FR-E2 (divider, timer), FR-E4 (variants), FR-E5 (reset). Tests: AC-E3, AC-E7,
+Version 0.3, 13.12.2026 (start value of `U` and when the reset runs; 0.2: controller support and runtime checks). Implements FR-E1 (PID part), FR-E2 (divider, timer), FR-E4 (variants), FR-E5 (reset). Tests: AC-E3, AC-E7,
 AC-E8. Markers as in the [blob format](blob-format.md). Controller behaviour is [C] unless marked. See the [engine spec](engine.md) for scheduling and [PID tests](../../tests/test_pid.py) for reference implementation coverage.
 
 ## 1. Lines
@@ -32,9 +32,16 @@ AC-E8. Markers as in the [blob format](blob-format.md). Controller behaviour is 
 |---|---|---|
 | `cur` | index of the current set | `default_set` |
 | `state` | 0 OFF, 1 READY, 2 ACTIVE | 0 |
-| `U` | controller output | 0 [C: zeroed memory]; the first evaluation overwrites it |
+| `U` | controller output | 0 [C: zeroed memory]; on `classic` cores it can stay 0, see below |
 | `buf[0..N−1]` | error history, newest first | zeros |
 | `counter` | divider counter, belongs to the line | 0 |
+
+**Start value on `classic` cores [C].** Nothing sets `U` to `U_off` at start. The controller's memory is zeroed, the line parser
+sets `state = 0` and `cur = default_set` but not `U`, and the reset (section 5) does not run on the first start (read in
+3.140.139.0; the same in 3.137.139.0 and 3.78.139.0; in 2.51.139.0 memory and parser are the same, its start path was not
+traced [H]). If the first valid `x` lies in `off ≤ x < on`, the output is 0 until
+`x` leaves that band, and the blocks behind the controller raise it to the low end of their range. An evaluation with invalid `x`
+before that writes `U_off` to the output but leaves `U` at 0 (4.2). `direct` cores give `U_off` in this case (4.4).
 
 ## 4. One evaluation
 Within a controller line, the steps run in this order.
@@ -134,6 +141,9 @@ On reset, the controller is set as follows:
 - the output slot = `U`.
 
 `cur`, `buf` and `counter` keep their values [C: the reset routine does not touch them].
+
+**When it runs [C: `ModuleD0Entry`, 3.140.139.0, 3.137.139.0, 3.78.139.0]:** only when the device comes back from a state other than
+`D3Final`, which the driver calls a resume (also from hibernation). On a start from `D3Final` (boot) it does not run.
 
 Note: the research summary said "counters at 0". That holds for the type-1 controller core, not for this block.
 

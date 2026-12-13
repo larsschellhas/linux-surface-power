@@ -1,6 +1,6 @@
 # Deviations from Windows behaviour
 
-Version 0.12, 07.12.2026 (0.12: link to current MMIO, input-loss and thermal-action rules; 0.11: DV-13, the stand-in at its floor above a battery target is accepted for now (maintainer); 0.10: DV-13, the SB3 battery values on battery, decided by the maintainer: not copied from Windows; 0.9: DS-2, an emergency only lowers limits; 0.8: DV-12 rewritten, a failed sensor read now holds the last value for 60 s; DH-5 not implemented; 0.7: DV-8 and DV-10 after the tester reports of 27.–28.11.; 0.6: DO-1 does not act under the unit, B15; 0.5: DV-3 after the Windows trace; DV-8 after the module tests on the SB3, DS-5; 0.3: the MMIO path implemented; 0.4: DV-2 and DV-12 for absent base sensors, B13). Implements G-3, NFR-10, AC-X3. Every known or possible difference between this implementation and Windows'
+Version 0.13, 13.12.2026 (0.13: DH-11, the order of the first readings; 0.12: link to current MMIO, input-loss and thermal-action rules; 0.11: DV-13, the stand-in at its floor above a battery target is accepted for now (maintainer); 0.10: DV-13, the SB3 battery values on battery, decided by the maintainer: not copied from Windows; 0.9: DS-2, an emergency only lowers limits; 0.8: DV-12 rewritten, a failed sensor read now holds the last value for 60 s; DH-5 not implemented; 0.7: DV-8 and DV-10 after the tester reports of 27.–28.11.; 0.6: DO-1 does not act under the unit, B15; 0.5: DV-3 after the Windows trace; DV-8 after the module tests on the SB3, DS-5; 0.3: the MMIO path implemented; 0.4: DV-2 and DV-12 for absent base sensors, B13). Implements G-3, NFR-10, AC-X3. Every known or possible difference between this implementation and Windows'
 SMF is listed here. [Earlier DV-8, DV-12 and DS-6 evidence](../archive/deviations-through-0.11.md). Intended improvements are opt-in and off by default; none exists yet (ideas in `../requirements/ideas.md`).
 
 ## 1. Unavoidable (no Linux counterpart)
@@ -35,6 +35,7 @@ SMF is listed here. [Earlier DV-8, DV-12 and DS-6 evidence](../archive/deviation
 | DH-8 | Elapsed time of the first EWMA update (engine 5.5). Windows counts it from loading the blob. | counted from the first run, so the first update keeps the default | Windows ETW trace |
 | DH-9 | EWMA in core 3.204.23 (Pro 10) has no `Δt ≥ τ` rule and overshoots after long gaps | the rule of cores ≥ 3.205.6 for all cores | differs only when a run comes more than τ after the last |
 | DH-10 | State of the newer blocks (engine 5.1 – 5.5) on resume | kept | read the core's resume path |
+| DH-11 | Order of the first readings. Windows' clients deliver them one by one, so a controller behind a filter can see the filter's start value before the first sensor value [H: order not measured]. | the daemon's first step already holds all readings. On `classic` cores this matters (`controller.md` 3): Laptop Studio 1 blob, replay: sensors first, controller output 0 and PL1 7.5 W at 38 °C; sensors one step later, `U_off` and 40 W [C, engine] | Windows ETW trace of a start |
 
 ## 3. Safety additions (not in Windows)
 

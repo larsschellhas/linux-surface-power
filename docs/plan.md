@@ -1,6 +1,6 @@
 # Project plan: from the reference device to a rollout on every SMF Surface
 
-Version 1.126, 13.12.2026. This is the single plan of the project: target, work packages, their state, and what comes next. Read it
+Version 1.127, 13.12.2026. This is the single plan of the project: target, work packages, their state, and what comes next. Read it
 first; it is kept current with every change of state (section 7). [Plan through version 1.105](archive/plan-through-1.105.md). Evidence markers as in `docs/README.md`: [C] driver code or ACPI
 table, [M] measured, [H] hypothesis, [D] design decision.
 
@@ -82,7 +82,7 @@ kernel interfaces it needs are in the released linux-surface kernel; fail-safe c
 | B26 | **Pause the watchdog and signal only the daemon at sleep** | ✅ | Sleep-hook and installer follow-up completed on the reference device. [History](archive/plan-through-1.105.md#2-overview). |
 | B27 | **dGPU stand-in after a driver update without reboot** (long-term run 3, 04.12.2026): the NVIDIA packages went from 595.99.02 to 595.112.07 on 02.12.2026 12:35 [M `dpkg.log`]; the daemon started later in the same boot got `nvmlInit_v2 returned 18` on 03.12.2026 16:03 and turned the stand-in off for the run; the kernel logged `API mismatch` for the client `surface-powerd` [M]. The maintainer saw the GPU gone for the whole system until a reboot | ⬜ | open: how the daemon should handle it (maintainer, 04.12.2026: not decided). Ideas [H]: name the cause in the log ("library and kernel module differ, reboot needed") instead of the bare NVML code; whether to try again later is doubtful while the GPU is gone for everyone. Same class of finding: error 999 after the failed hibernation of 01.12.2026 (B23 stage 1) |
 | B28 | **The report names a wrong way into control** (found 10.12.2026 through #9): for an untested profile it says control needs `surface-powerd --control`, "as the control unit surface-powerd.service starts it". The packaged unit passes no `--control`; only `scripts/install-control-test.sh` adds it [C, `tools/report.py`, `packaging/systemd/surface-powerd.service`] | ✅ | corrected 10.12.2026: the report now says that the packaged unit does not pass `--control` (report and kit tests pass) |
-| B29 | **Start value of the controllers on `classic` cores** (found 13.12.2026): a controller starts with output 0 and keeps it while its first temperature lies in the hysteresis band below the setpoint; the block behind it raises 0 to the range minimum. SB3 blob, replay: a start at 46 °C skin temperature gives PL1 8.5 W and dGPU 15 W instead of 21 W and 50 W; Laptop Studio 1: 7.5 W and 22 W at 38 °C [C, engine]. It ends with the next temperature outside the band. Spec `controller.md` 3 says the first evaluation overwrites the 0; for `classic` it does not. | ⬜ | read in the 3.137 and 3.140 cores whether they reset the controllers at start (then `U = U_off`); follow the core, or record the deviation |
+| B29 | **Start value of the controllers on `classic` cores** (found 13.12.2026): a controller starts with output 0 and keeps it while its first value lies in the hysteresis band below the setpoint; the block behind it raises 0 to the range minimum. Read in the cores 3.140, 3.137 and 3.78: **Windows does the same after a full start** (memory zeroed, parser does not set `U`, reset only on resume) [C, `specs/controller.md` 3 and 5]; 2.51 the same without the start path [H]. SB3 15" blob, replay, instead of PL1 30 W and dGPU 50 W: skin 45.5 – 47 °C at start gives 8.5 W and 15 W; BAT1 discharging at 18 – 21 W gives PL1 8.5 W [C, engine]. It ends with the next value outside the band. Laptop Studio 1: 7.5 W and 22 W at 38 °C, where Windows probably starts with `U_off` because of the order of the readings (`deviations.md` DH-11) [H]. surface-power starts anew at every service restart and package update, so it meets a warm device more often than a driver does after a boot [H]. | 🔄 | maintainer's decision: keep (as Windows after a full start) or start with `U = U_off` (as Windows after a resume and as `direct` cores); the latter is recorded as a deviation |
 | **C** | **Reference device Surface Book 3 15"** | 🔄 | |
 | C1 | Field tests AC-L1–L3 (skin 48 °C, ~32 W, psys 45/100 W) | ✅ | – |
 | C2 | PL3/PL4 measured, all 9 outputs written | ✅ | – |
@@ -321,8 +321,8 @@ record how it was established.
    items 1–7 wait for testers and reviews) and is done. The offset frame (H6) is settled; its effect on a firmware
    that cuts to whole kelvin is not measured. The Laptop Studio dGPU path (H5) was read the same day; its driver is D14.
 9. **Remaining Intel kernel paths (D6/E5, D7/E3, D8):** PL3 with lockdown, EC requests without the debug device, and
-   `DPHT` on Go 3/4, `MSHW0216` on the Laptop Studios (D14). Before them: the start value of the `classic` controllers (B29),
-   which also concerns the reference device.
+   `DPHT` on Go 3/4, `MSHW0216` on the Laptop Studios (D14). Before them: the maintainer's decision on the start value of the
+   `classic` controllers (B29), which also concerns the reference device.
 10. **New platforms (J, K):** AMD driver analysis and Snapdragon device evidence.
 11. **Production (L1, L2, L5–L8):** finish the Python reference, decide between Rust and C, then follow the packaging,
     integration and release gates.
@@ -367,3 +367,4 @@ control (journal of 07.–10.12., F2); the load run of 11.12. counts (F2); it st
 | 13.12.2026 | 1.124: `0B7B5350/71` is not needed on Linux (H1 done, maintainer). Outputs that only feed Windows' telemetry are a standing category, marked as not sent; the daemon logs their changes locally. |
 | 13.12.2026 | 1.125: the safety run for the four devices of H1 passes on the changed code (B7). |
 | 13.12.2026 | 1.126: `0B7B5350/70` on Go 3/4 needs a kernel driver on `MSHW0301` (I2, D8). Laptop Studio: the dGPU outputs were read from the drivers' channel tables, correcting `research/14`: 201 is the GPU power limit, 205 goes through `MSHW0216` to NVIDIA's platform interface, psys does not cover it (H5, new D14). New B29: on `classic` cores a controller can start at the range minimum. |
+| 13.12.2026 | 1.127: B29 read in the cores: the `classic` controllers keep the start value 0 in Windows too (`specs/controller.md` 0.3, DH-11). The maintainer decides whether surface-power follows. |
