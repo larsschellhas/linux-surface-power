@@ -271,6 +271,12 @@ Hits are driver binaries only, no DLL, service or application. All hits were dec
   `SptDataSource` (request `0x1faa0010`), which is the power tracker's side.
 - **Telemetry driver and power tracker:** neither imports `MmMapIoSpace` or `MmMapIoSpaceEx`, and neither writes an MSR; they cannot
   change a limit themselves [C].
+- **What the telemetry driver records** (`2844d566`): when the value changes from 0 to 1 it writes `MinPwrStartEvent` and
+  `minPWR.StartEventV2` with a snapshot (CPU, skin, palm and battery temperatures, posture, lid, slider, power values and limits,
+  battery and adapter data, fan speeds); back at 0 it writes the two stop events with the duration. The only request it sends for this
+  besides value queries to the SMF is a read of the fan speeds (SAM fan category, command `0x01`) [C]. `d13a1fbc` has the two
+  `MinPwr` events and no `V2` form.
+- **In the blob** the lookup table's signal goes to the pass-through only; no controller and no other output uses it [C].
 - **Conclusion:** no Windows receiver acts on the value; it is recorded only. Linux needs no path for it.
 - **Not covered:** software outside the driver packages that reads Windows' recorded events [H]. It would have no influence on the
   limits of this run, only on what somebody does with the records.
