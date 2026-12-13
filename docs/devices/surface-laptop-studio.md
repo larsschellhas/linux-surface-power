@@ -58,7 +58,7 @@ flowchart LR
     end
     B --> OUT1
     subgraph OUT2["optional (profile)"]
-        O2_0B7B5350["<b>power limits</b><br/>201 dGPU power target"]
+        O2_0B7B5350["<b>power limits</b><br/>201 dGPU power limit"]
     end
     B --> OUT2
     subgraph OUT3["logged only"]
@@ -116,8 +116,8 @@ Hardware validation and rollout gates are tracked in the [project plan](../plan.
 | `0B7B5350/59` | O_SYS_PEAK | PL3, platform peak with duty cycle | MSR `0x615` (root; profile opt-in where Windows' write is verified; held without EC data) | written | 130000 / 130000 / 20000 |
 | `0B7B5350/70` | O_BATT_MODE | battery mode (1 = adapter rating 0, i.e. on battery) | SAM TMP `0x1b` once when it turns 1 (EC: de-assert PROCHOT [H]), debug device | written | – |
 | `0B7B5350/71` | O_MINPWR | minimum-power flag (1 while the thermal power budget is at its floor) | not needed on Linux: Windows telemetry only (heat budget at its floor), which surface-power does not send: the CPU client writes no register for it and only passes it on; the power tracker and the telemetry driver record it [C] | not needed on Linux | – |
-| `0B7B5350/201` | – | dGPU power target (SB3: power limit; Laptop Studio: on/off request) | clock-cap stand-in (profile option, off by default; observe-only option) | optional (profile) | 35000 / 50000 / 15000 |
-| `0B7B5350/205` | – | shared CPU and dGPU power budget (via ACPI on Windows) | none known | logged only | 95000 / 105000 / 10000 |
+| `0B7B5350/201` | – | dGPU power limit | clock-cap stand-in (profile option, off by default; observe-only option) | optional (profile) | 35000 / 50000 / 15000 |
+| `0B7B5350/205` | – | shared CPU and dGPU power budget (via ACPI on Windows) | none yet (needs a kernel driver on `MSHW0216`) | logged only | 95000 / 105000 / 10000 |
 | `110DF2A4/1` | O_HOT | hibernate request at 2 (thermal policy of zone `TPOL`) | thermal action: hibernate, else suspend | written | – |
 | `110DF2A4/2` | O_CRT | critical shutdown request at 2 (thermal policy of zone `TPOL`) | thermal action: power off | written | – |
 | `9BBB8910/62` | O_WTMF_PARK | passive limit of zone `TPOL`, % (processor aggregator device) | cpufreq cap on all CPU policies (minimum with the other requests) | written | – |

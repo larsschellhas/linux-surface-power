@@ -1,6 +1,6 @@
 # Spec: output adapters
 
-Version 0.7, 13.12.2026 (0.7: section 10, the category "Windows telemetry only" and `0B7B5350/71`; 0.6: write conditions and PL3/PL4 guards clarified; 0.5: current MMIO selection and enable rules, historic measurements moved to the archive; 0.4: section 6, the stand-in raises its cap in proportion to the error, plan B22; section 7, the thermal actions after the device test, plan B23; 0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
+Version 0.8, 13.12.2026 (0.8: Laptop Studio outputs 201, 202, 205, 208 read from the drivers' channel tables, 6.1; 0.7: section 10, the category "Windows telemetry only" and `0B7B5350/71`; 0.6: write conditions and PL3/PL4 guards clarified; 0.5: current MMIO selection and enable rules, historic measurements moved to the archive; 0.4: section 6, the stand-in raises its cap in proportion to the error, plan B22; section 7, the thermal actions after the device test, plan B23; 0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
 
 ## 1. Single write path (NFR-2)
 All limit writes go through one function, `OutputStage.apply(values)`, where `values` maps a channel to its rounded engine value (`engine.md` 6). For each channel it does:
@@ -42,8 +42,8 @@ The powercap value `constraint_*_max_power_uw` is **not** used as a bound. On th
 | | 70 | battery mode (1 = adapter rating 0) | one SAM TMP `0x1b` request through the SSAM debug device when it turns 1 (9.9) |
 | | 71 | flag: heat budget at its floor (`O_MINPWR`) | not needed on Linux: Windows telemetry only (10) |
 | | 201 | dGPU limit | log-only (FR-O5): `nvidia-smi -pl` is not supported on the SB3 GPU [M]. Opt-in stand-in: clock cap (6, DO-1) |
-| | 205 | shared CPU + dGPU power budget (Laptop Studio 1 and 2) | log-only; no Linux path known (`../research/14-laptop-studio-dgpu.md`) |
-| | 208, 64 | dGPU current limit (Laptop Studio 2); VPU level request (Laptop Studio 2) | log-only; no Linux path known (`../research/14-laptop-studio-dgpu.md`) |
+| | 202, 205 | budget offset and shared CPU + dGPU power budget (Laptop Studio 1 and 2) | log-only; Windows writes them to the ACPI device `MSHW0216`, which needs a kernel driver (`../research/14-laptop-studio-dgpu.md` 2.2) |
+| | 208, 64 | dGPU current request (Laptop Studio 2); VPU level request (Laptop Studio 2) | log-only; 208 as 205, 64 no Linux path known (`../research/14-laptop-studio-dgpu.md`) |
 | `9BBB8910` | 1–5, 20–22, 62 | throttle requests for CPUs, clusters, GPU and the aggregator device | cpufreq or GPU frequency cap (8) |
 | | 103–105, 200 | modem sensors, NPU | log-only (no Linux interface known) |
 | `110DF2A4` | 1, 2 | thermal policy: hibernate (`O_HOT`) and critical shutdown (`O_CRT`) requests | thermal actions (7) |
@@ -162,7 +162,7 @@ while on the Surface PSU and in the slider states the SB3 blob asks for at most 
 The stand-in is generic (first NVIDIA display controller, NVML limits), but everything measured about it is from the SB3's GTX 1660 Ti.
 It is therefore off in every other profile.
 - **What is not known:** whether the Laptop Studio GPU (Ampere, Ada) takes the clock cap; the MHz-per-watt slope and the delay of the power reading (both gains are the SB3's); whether `nvmlDeviceSetPowerManagementLimit` works there (on the SB3 NVML reports a range of 1 to 65 W and still refuses every write [M], so the range proves nothing).
-- **What Windows does with 201 there:** on the Laptop Studio driver the numeric dGPU limit is not 201 alone. The GPU power controller of the 2.149 driver treats 201 as an on/off request, takes a shared budget (205) and a current limit (208) through ACPI methods, and sends a power value to the GPU through NVIDIA's private control device only for 202 (constant 100 W in every blob). The older SB3 driver (2.43) sends 201 itself as the power limit. The Laptop Studio 1 driver was not available [C for 2.149 and 2.43, H for the mapping of the five outputs]. So a clock cap that follows 201 on the Laptop Studio is a model of the blob's intent, not a copy of what Windows does (`../research/14-laptop-studio-dgpu.md`).
+- **What Windows does with 201 there:** the same as on the SB3: the GPU power controller sends it to the GPU as its power limit through NVIDIA's private control device [C, channel tables of the Laptop Studio 1 and 2 drivers]. The shared budget (205) is a second, separate path through ACPI and NVIDIA's platform interface, which the stand-in does not model (`../research/14-laptop-studio-dgpu.md` 2.2).
 - **Check before trying:** `python3 -I scripts/dgpu-probe.py --wake` (read-only; `--try-limit` and `--try-cap PCT` write and need root) reports what the driver says and, with `--try-cap`, measures the cap against load, always removing it afterwards.
 
 ### 6.2 Observe only (profile option `dgpu_clock_cap_dry_run`)

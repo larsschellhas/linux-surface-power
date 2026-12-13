@@ -288,6 +288,23 @@ Hits are driver binaries only, no DLL, service or application. All hits were dec
 The tracker's table names 791 channels of 21 interfaces (`O_BATT_MODE` for channel 70 fits section 2.2). It is kept in the raw
 notes; a name from it counts for a device only when that device ships the same tracker build.
 
+### 2.8 `0B7B5350/70` on the Go 3 and Go 4: the `DPHT` path (13.12.2026)
+
+- **Client** [C]: the CPU client of both devices is the same build (`0d5efa50`). Its INF binds it, besides the SMF bus, to
+  `ACPI\MSHW0301`; for value 1 one branch of the write handler evaluates the ACPI method `DPHT` on its own device, the other sends the
+  SAM request of 2.2. That the flag which picks the branch is set by the entry for `ACPI\MSHW0301` in the client's table of hardware
+  IDs follows from that table [H].
+- **Firmware** [C, public dumps `acpidumps` `surface_go_3`, `surface_go_4`]: `\_SB.SOCD` (`_HID` `MSHW0301`) has `DPHT`, which calls
+  `EC0.DPHT`; that sends command `0x36` to port `0x6C` of the EC ("EC_DEASSERT_PROCHOT" in the table's own debug text). No other
+  method of the two tables calls it, so the firmware does not do it by itself when the adapter goes away. The Go 4 EC also reports
+  PROCHOT to the SMF temperature device (`_Q35` assert, `_Q36` de-assert, `Notify` `0xCE`/`0xCF` to `SMFT`).
+- **Linux:** no user-space path. An ACPI method cannot be called from user space without an out-of-tree module, and writing the EC
+  port by hand is blocked under lockdown and would race with the firmware's own EC access. No driver of the running kernel binds
+  `MSHW0301` (`modules.alias`). A path needs a small kernel driver for that device.
+- **What is at stake** [H]: the request releases a throttle and sets no level. Without it a PROCHOT that the EC set can only keep the
+  machine slower, never hotter. Whether it stays set on Linux after unplugging is not measured; no Go tester exists, and no report
+  of it was found in the linux-surface issues.
+
 ## 3. Other devices
 `scripts/device-docs.py` shows, per device page, which of the four channels the blob has:
 - `CF2F6076/61` and `0B7B5350/70`: most Intel devices of 2020-2024 (Pro 7+, 8, 9, 10, Laptop 4 Intel/AMD, 5, 6, Go 1-3, Go 3/4,
