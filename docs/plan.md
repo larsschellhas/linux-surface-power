@@ -1,6 +1,6 @@
 # Project plan: from the reference device to a rollout on every SMF Surface
 
-Version 1.135, 14.12.2026. This is the single plan of the project: target, work packages, their state, and what comes next. Read it
+Version 1.136, 14.12.2026. This is the single plan of the project: target, work packages, their state, and what comes next. Read it
 first; it is kept current with every change of state (section 7). [Plan through version 1.105](archive/plan-through-1.105.md). Evidence markers as in `docs/README.md`: [C] driver code or ACPI
 table, [M] measured, [H] hypothesis, [D] design decision.
 
@@ -82,7 +82,7 @@ kernel interfaces it needs are in the released linux-surface kernel; fail-safe c
 | B26 | **Pause the watchdog and signal only the daemon at sleep** | ✅ | Sleep-hook and installer follow-up completed on the reference device. [History](archive/plan-through-1.105.md#2-overview). |
 | B27 | **dGPU stand-in after a driver update without reboot** (long-term run 3, 04.12.2026): the NVIDIA packages went from 595.99.02 to 595.112.07 on 02.12.2026 12:35 [M `dpkg.log`]; the daemon started later in the same boot got `nvmlInit_v2 returned 18` on 03.12.2026 16:03 and turned the stand-in off for the run; the kernel logged `API mismatch` for the client `surface-powerd` [M]. The maintainer saw the GPU gone for the whole system until a reboot | ⬜ | open: how the daemon should handle it (maintainer, 04.12.2026: not decided). Ideas [H]: name the cause in the log ("library and kernel module differ, reboot needed") instead of the bare NVML code; whether to try again later is doubtful while the GPU is gone for everyone. Same class of finding: error 999 after the failed hibernation of 01.12.2026 (B23 stage 1) |
 | B28 | **The report names a wrong way into control** (found 10.12.2026 through #9): for an untested profile it says control needs `surface-powerd --control`, "as the control unit surface-powerd.service starts it". The packaged unit passes no `--control`; only `scripts/install-control-test.sh` adds it [C, `tools/report.py`, `packaging/systemd/surface-powerd.service`] | ✅ | corrected 10.12.2026: the report now says that the packaged unit does not pass `--control` (report and kit tests pass) |
-| B29 | **Start value of the controllers** (found 13.12.2026): on `classic` cores Windows starts a controller with output 0 and keeps it while its first value lies in the hysteresis band below the setpoint, so the output sits at its range minimum (cores 3.140, 3.137, 3.78 [C, `specs/controller.md` 3]; SB3 15" replay: 8.5 W and 15 W instead of 30 W and 50 W). Maintainer 14.12.2026: surface-power starts with `U_off` instead, always (DV-14); built, unit-tested and passed by the full safety run (B7). | ✅ | takes effect on a device with the next installation |
+| B29 | **Start value of the controllers** (found 13.12.2026): on `classic` cores Windows starts a controller with output 0 and keeps it while its first value lies in the hysteresis band below the setpoint, so the output sits at its range minimum (cores 3.140, 3.137, 3.78 [C, `specs/controller.md` 3]; SB3 15" replay: 8.5 W and 15 W instead of 30 W and 50 W). Maintainer 14.12.2026: surface-power starts with `U_off` instead, always (DV-14); built, unit-tested and passed by the full safety run (B7). | ✅ | installed on the SB3 on 14.12.2026 (control, MMIO, dGPU helper ok); other devices with their next installation |
 | **C** | **Reference device Surface Book 3 15"** | 🔄 | |
 | C1 | Field tests AC-L1–L3 (skin 48 °C, ~32 W, psys 45/100 W) | ✅ | – |
 | C2 | PL3/PL4 measured, all 9 outputs written | ✅ | – |
@@ -375,3 +375,4 @@ control (journal of 07.–10.12., F2); the load run of 11.12. counts (F2); it st
 | 14.12.2026 | 1.133: the probe request passes on the SB3; v2 of the mainline series is ready to send (E1). |
 | 14.12.2026 | 1.134: v2 of the mainline series is sent (E1); two follow-up commits for kernel#215 are prepared (D2). |
 | 14.12.2026 | 1.135: the two follow-up commits are on kernel#215 (D2). |
+| 14.12.2026 | 1.136: the current state, with the new controller start value, is installed on the SB3 (B29). |

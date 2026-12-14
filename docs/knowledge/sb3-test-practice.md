@@ -46,6 +46,12 @@ own checks. Every write test needs the maintainer's yes before each step, and `s
   measurement; a script must stop when the expected register value is not there (the warm-restart check of 24.11.2026 was lost that way).
 - Result files written by a script run with `sudo` belong to root; corrections go into a separate file.
 
+## Updating the installed daemon
+14.12.2026 [M]: `scripts/install-control-test.sh` refuses to update the installation on this machine ("found another installation"): its marker file under
+`/var/lib/surface-power/` is missing (the beta test of 05.12.2026 removed the installation and restored it from a backup). Updates replace only the wheel in the
+venv under `/opt/surface-power`, with a script that keeps the old wheel as the way back and checks the installed files against it first
+(`raw/arbeitsordner/install-2026-12-14/`). Units, sleep hook and drop-in stay, so compare them with `packaging/` before using that way.
+
 ## Daemon sandbox
 - Scripts run in a transient unit with the daemon's sandbox must not lie in `/tmp` (`PrivateTmp` hides them).
 - The daemon's own MMIO check does not work under its units (B11); read the copies with `sudo python3 scripts/mmio-pl-read.py` or `surface-power-report`.
