@@ -36,7 +36,7 @@ The design MUST NOT block L3 and L4. In particular the loader and engine MUST al
 |---|---|
 | G-1 | **Windows parity first.** On a supported device, the limits set on Linux match what Windows' SMF sets for the same inputs. |
 | G-2 | **Firmware-driven.** All device-specific behaviour comes from the device's own SMF configuration blob. There is no hand-tuned per-device table in the code. |
-| G-3 | **Deviations only by explicit choice.** Behaviour that differs from Windows (improvements, workarounds) is off by default, named, and documented. |
+| G-3 | **Deviations only by explicit choice.** Behaviour that differs from Windows (improvements, workarounds) is off by default, named, and documented. The maintainer can decide another default for a named deviation (DV-14). |
 | G-4 | **Fail safe.** On any error, unknown input or exit, the device returns to its firmware default limits. |
 | G-5 | **Upstream-ready.** Interfaces, packaging and code quality allow adoption by linux-surface. Where a kernel interface is missing, it is proposed upstream rather than worked around permanently. |
 

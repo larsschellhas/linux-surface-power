@@ -1,6 +1,6 @@
 # Spec: PID controller with parameter sets
 
-Version 0.3, 13.12.2026 (start value of `U` and when the reset runs; 0.2: controller support and runtime checks). Implements FR-E1 (PID part), FR-E2 (divider, timer), FR-E4 (variants), FR-E5 (reset). Tests: AC-E3, AC-E7,
+Version 0.4, 14.12.2026 (0.4: surface-power starts with `U_off`, DV-14; 0.3: start value of `U` and when the reset runs; 0.2: controller support and runtime checks). Implements FR-E1 (PID part), FR-E2 (divider, timer), FR-E4 (variants), FR-E5 (reset). Tests: AC-E3, AC-E7,
 AC-E8. Markers as in the [blob format](blob-format.md). Controller behaviour is [C] unless marked. See the [engine spec](engine.md) for scheduling and [PID tests](../../tests/test_pid.py) for reference implementation coverage.
 
 ## 1. Lines
@@ -32,7 +32,7 @@ AC-E8. Markers as in the [blob format](blob-format.md). Controller behaviour is 
 |---|---|---|
 | `cur` | index of the current set | `default_set` |
 | `state` | 0 OFF, 1 READY, 2 ACTIVE | 0 |
-| `U` | controller output | 0 [C: zeroed memory]; on `classic` cores it can stay 0, see below |
+| `U` | controller output | Windows: 0 [C: zeroed memory]. surface-power: `U_off` of `cur` at the first valid `x` (DV-14) |
 | `buf[0..N−1]` | error history, newest first | zeros |
 | `counter` | divider counter, belongs to the line | 0 |
 
@@ -42,6 +42,11 @@ sets `state = 0` and `cur = default_set` but not `U`, and the reset (section 5) 
 traced [H]). If the first valid `x` lies in `off ≤ x < on`, the output is 0 until
 `x` leaves that band, and the blocks behind the controller raise it to the low end of their range. An evaluation with invalid `x`
 before that writes `U_off` to the output but leaves `U` at 0 (4.2). `direct` cores give `U_off` in this case (4.4).
+
+**surface-power does not follow this** ([DV-14](deviations.md), maintainer 14.12.2026): at the first valid `x`, after the set
+selection (4.1) and before the state machine, it sets `U = sets[cur].U_off`, as after a reset. This changes the result only on a
+`classic` controller whose first valid `x` lies in the band. Later evaluations follow Windows, also the kept `U` after an invalid
+`x`.
 
 ## 4. One evaluation
 Within a controller line, the steps run in this order.

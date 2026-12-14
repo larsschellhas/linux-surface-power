@@ -96,7 +96,8 @@ class PidWithSets(Block):
         self.sets: list[ParameterSet] = []
         self.cur = self.default_set
         self.state = OFF
-        self.u = 0.0                   # zeroed at boot [C]; classic keeps it in the hysteresis band (spec controller 3)
+        self.u = 0.0                   # until the first valid x, then U_off (spec controller 3, DV-14)
+        self.started = False
         self.buf = [0.0] * self.n      # error history, newest first
         self.counter = 0
 
@@ -229,6 +230,11 @@ class PidWithSets(Block):
 
     def _advance(self, ctx, x: float) -> None:
         """Divider count, state machine, output and timer request (shared with the variable-setpoint PID)."""
+        if not self.started:
+            # DV-14: start from U_off, as after a reset. The Windows core starts from its zeroed 0, which a classic
+            # controller keeps while the first x lies in the hysteresis band; the output then sits at its range minimum.
+            self.started = True
+            self.u = self.sets[self.cur].u_off
         step = False
         wants_timer = False
         if self.state == ACTIVE:
@@ -302,6 +308,7 @@ class VariablePid(PidWithSets):
         self.variant = "direct"
         self.state = OFF
         self.u = 0.0
+        self.started = False
         self.buf = [0.0] * self.n
         self.counter = 0
 

@@ -1,7 +1,7 @@
 # Deviations from Windows behaviour
 
-Version 0.13, 13.12.2026 (0.13: DH-11, the order of the first readings; 0.12: link to current MMIO, input-loss and thermal-action rules; 0.11: DV-13, the stand-in at its floor above a battery target is accepted for now (maintainer); 0.10: DV-13, the SB3 battery values on battery, decided by the maintainer: not copied from Windows; 0.9: DS-2, an emergency only lowers limits; 0.8: DV-12 rewritten, a failed sensor read now holds the last value for 60 s; DH-5 not implemented; 0.7: DV-8 and DV-10 after the tester reports of 27.–28.11.; 0.6: DO-1 does not act under the unit, B15; 0.5: DV-3 after the Windows trace; DV-8 after the module tests on the SB3, DS-5; 0.3: the MMIO path implemented; 0.4: DV-2 and DV-12 for absent base sensors, B13). Implements G-3, NFR-10, AC-X3. Every known or possible difference between this implementation and Windows'
-SMF is listed here. [Earlier DV-8, DV-12 and DS-6 evidence](../archive/deviations-through-0.11.md). Intended improvements are opt-in and off by default; none exists yet (ideas in `../requirements/ideas.md`).
+Version 0.14, 14.12.2026 (0.14: DV-14, the controllers start with `U_off`, decided by the maintainer; 0.13: DH-11, the order of the first readings; 0.12: link to current MMIO, input-loss and thermal-action rules; 0.11: DV-13, the stand-in at its floor above a battery target is accepted for now (maintainer); 0.10: DV-13, the SB3 battery values on battery, decided by the maintainer: not copied from Windows; 0.9: DS-2, an emergency only lowers limits; 0.8: DV-12 rewritten, a failed sensor read now holds the last value for 60 s; DH-5 not implemented; 0.7: DV-8 and DV-10 after the tester reports of 27.–28.11.; 0.6: DO-1 does not act under the unit, B15; 0.5: DV-3 after the Windows trace; DV-8 after the module tests on the SB3, DS-5; 0.3: the MMIO path implemented; 0.4: DV-2 and DV-12 for absent base sensors, B13). Implements G-3, NFR-10, AC-X3. Every known or possible difference between this implementation and Windows'
+SMF is listed here. [Earlier DV-8, DV-12 and DS-6 evidence](../archive/deviations-through-0.11.md). Intended improvements are opt-in and off by default unless the maintainer decides otherwise; the only one so far is DV-14 (section 5; further ideas in `../requirements/ideas.md`).
 
 ## 1. Unavoidable (no Linux counterpart)
 
@@ -35,7 +35,7 @@ SMF is listed here. [Earlier DV-8, DV-12 and DS-6 evidence](../archive/deviation
 | DH-8 | Elapsed time of the first EWMA update (engine 5.5). Windows counts it from loading the blob. | counted from the first run, so the first update keeps the default | Windows ETW trace |
 | DH-9 | EWMA in core 3.204.23 (Pro 10) has no `Δt ≥ τ` rule and overshoots after long gaps | the rule of cores ≥ 3.205.6 for all cores | differs only when a run comes more than τ after the last |
 | DH-10 | State of the newer blocks (engine 5.1 – 5.5) on resume | kept | read the core's resume path |
-| DH-11 | Order of the first readings. Windows' clients deliver them one by one, so a controller behind a filter can see the filter's start value before the first sensor value [H: order not measured]. | the daemon's first step already holds all readings. On `classic` cores this matters (`controller.md` 3): Laptop Studio 1 blob, replay: sensors first, controller output 0 and PL1 7.5 W at 38 °C; sensors one step later, `U_off` and 40 W [C, engine] | Windows ETW trace of a start |
+| DH-11 | Order of the first readings. Windows' clients deliver them one by one, so a controller behind a filter can see the filter's start value before the first sensor value [H: order not measured]. | the daemon's first step already holds all readings. No effect on how the controllers start since DV-14: Laptop Studio 1 blob, replay from 30 to 55 °C, both orders give the same PL1 and output 205 [C, engine] | Windows ETW trace of a start |
 
 ## 3. Safety additions (not in Windows)
 
@@ -53,3 +53,10 @@ SMF is listed here. [Earlier DV-8, DV-12 and DS-6 evidence](../archive/deviation
 | ID | Stand-in | For | Default |
 |---|---|---|---|
 | DO-1 | dGPU clock cap regulated to the measured dGPU power (`outputs.md` 6) | output 201, which has no Linux power-limit target (DV-5) | per profile option `dgpu_clock_cap`; on for the SB3 (parity: 50 W instead of the driver's 65 W). **In the installed version 551631c it does not act under the daemon's unit** [M, 26.11.2026, plan B15]: the computed limit reaches no output and the GPU keeps the driver's limit. Fixed (`dgpu-standin-service.md`: idle gate, clock helper) and tested under the installed units on 26.11.2026: 49.1 W against 50.0 W [M, 13.1] |
+
+## 5. Chosen by the maintainer
+
+| ID | Difference | Effect | Default |
+|---|---|---|---|
+| DV-14 | **Start value of the controllers** (14.12.2026). At its first valid `x` every controller starts with `U = U_off` of its current set, as after a reset. The Windows core starts from its zeroed 0, and a `classic` controller (cores ≤ 3.140) keeps it while `x` lies in `off ≤ x < on` [C, `controller.md` 3]. | Differs only on a `classic` core, only when the first valid `x` lies in that band, and only until `x` leaves it. There, Windows after a full start holds the low end of the output range (SB3 15" blob, replay: PL1 8.5 W and dGPU 15 W instead of 30 W and 50 W [C, engine]); surface-power gives `U_off`, as while the controller is off, as Windows after a resume and as `direct` cores. From `x ≥ on` both regulate alike. | always |
+

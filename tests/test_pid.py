@@ -123,9 +123,28 @@ class ClassicTest(unittest.TestCase):
         self.assertEqual(r.pid.counter, 1)                        # kept [C]
         self.assertEqual(r.pid.cur, 1)
 
-    def test_initial_u_is_zero(self):
+    def test_start_in_the_band_gives_u_off(self):
         r = Rig()
-        self.assertEqual(r.run(3190), (0, 0, False))              # [C] zeroed memory at boot
+        self.assertEqual(r.run(3190), (30000, 0, False))          # DV-14; the Windows core gives its zeroed 0
+
+    def test_start_after_an_invalid_x_gives_u_off(self):
+        r = Rig()
+        r.run(None)
+        self.assertEqual(r.run(3190), (30000, 0, False))          # DV-14
+        self.assertEqual(r.pid.u, 30000)
+
+    def test_start_takes_u_off_of_the_selected_set(self):
+        rows = [[1, 0, 0, 30000, 30001, 7500, 18000, W1, 10, 40, 100, 0.4],
+                [1, 1, 1, 25000, 30001, 7500, 21000, W1, 10, 40, 100, 0.4]]
+        r = Rig(set_rows=rows, n_sets=2)
+        self.assertEqual(r.run(3190, sel=1), (25000, 0, False))   # not U_off of the default set 0
+
+    def test_later_runs_keep_u_as_windows_does(self):
+        r = Rig()
+        r.run(3201)
+        u = r.run(3216)[0]
+        r.run(None)
+        self.assertAlmostEqual(r.run(3190)[0], u)                 # only the start differs from Windows
 
     def test_divider_zero_steps_every_timer_run(self):
         r = Rig(divider=0)
