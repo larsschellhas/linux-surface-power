@@ -249,6 +249,9 @@ missing source is evaluated by the [startup control rules](supervisor.md#2-devic
 - SSAM request, target category `0x02` (BAT), target 1 (SAM), instance 1, command `0x1A` (level) and `0x69` (flag), one-byte answer.
   The EC also sends events with the same command IDs when the values change.
 - Interim transport: the debug device (section 6), every 10 s and after resume [D]. Without the debug device the channels are
+  Measured with a Surface Dock 2 over Surface Connect (SB3 15", 15.12.2026) [M]: the dock shows the hub `045e:09a9` once (its other hubs
+  `09aa`, `09b3`, `09b4` and the dock itself `09ac` are not in the set; the Book's own hubs `0c12`–`0c15` stay without the dock), so the count is 1; it rises about 10 s after the
+  supply comes online and falls with or 1 s before it. No SB3 blob reads this channel. Whether Windows counts the same hubs is not measured.
   not provided. A kernel attribute next to the `dptf` group is planned (OD-3).
 - [M] `0x1A` answers on the Surface Pro 9 (value 20 at 90 % charge, tester). `0x69` gives no answer there, and its blob does not read `/16`: the daemon sends only the query whose channel the blob reads.
 
