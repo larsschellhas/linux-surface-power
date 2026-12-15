@@ -47,7 +47,7 @@ flowchart LR
     end
     IN4 --> B
     subgraph IN5["not provided"]
-        I5_049E36F2["<b>power tracker items</b><br/>I_SYS_PWR; 6 power-meter item (not analysed)"]
+        I5_049E36F2["<b>power tracker items</b><br/>I_SYS_PWR; I_MAXIM_SYS_PWR"]
         I5_87008365["<b>client-computed channels</b><br/>I_AMBIENT_AI"]
     end
     IN5 --> B
@@ -91,7 +91,7 @@ Hardware validation and rollout gates are tracked in the [project plan](../plan.
 | Channel | Microsoft name | Meaning | Linux source | Status | Reaches limits |
 |---|---|---|---|---|---|
 | `049E36F2/2` | I_SYS_PWR | system power from the power meters, mW | – | not provided | – |
-| `049E36F2/6` | – | power-meter item (not analysed) | – | not provided | – |
+| `049E36F2/6` | I_MAXIM_SYS_PWR | system power from the Maxim power monitor (name from the table order) | – | not provided | – |
 | `049E36F2/9` | I_USB_SOURCE_PWR | power out of the USB-C ports, mW | Type-C ports (upper bound) | estimate | psys PL2 |
 | `28B7BD85/1` | I_BATT1_RSOC | charge level of battery 1, % | `BAT1/capacity` | provided | – |
 | `28B7BD85/3` | I_BAT_MAX1 | battery sustained power, mW | EC `0x53` | EC data (kernel#195 or debug device) | – |

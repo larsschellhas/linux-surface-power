@@ -305,6 +305,84 @@ notes; a name from it counts for a device only when that device ships the same t
   machine slower, never hotter. Whether it stays set on Linux after unplugging is not measured; no Go tester exists, and no report
   of it was found in the linux-surface issues.
 
+### 2.9 Open inputs and outputs of the arm64 and Laptop Studio 2 blobs, checked offline (15.12.2026) [C, H as marked]
+
+Plan items G5, G6, H2, H3, H4. Nothing ran on a device. Builds: Pro 11 Snapdragon (`pro11_snap`) for the clients, the power tracker and
+the thermal policy; Laptop 13" and Pro 12" have their own SMF client build (`b8cc2f69`, shared by both) and their own thermal policy
+build (`6e8a85d9`).
+
+**G6, what the unprovided inputs reach.** An engine replay (40 random contexts per blob, every other input drawn in realistic units,
+the input set to invalid, minimum, middle and maximum, 40 s of scheduler time; the control input `049E36F2/9` moved
+`0B7B5350/55` as known) and the static graph of the blob pages give:
+
+| Input | Blobs | Reaches | Verdict |
+|---|---|---|---|
+| `049E36F2/2` (`I_SYS_PWR`) | Laptop 13", Laptop 7 Snapdragon, Pro 11 Snapdragon (four), Pro 12" | the throttle requests `9BBB8910/5, /20, /21` (also `/22` on the Laptop 7 and Pro 11) | **reaches outputs; the earlier "reaches no limit" was wrong.** Laptop 13": invalid equals middle and maximum, differs from 0 mW only. Laptop 7 and Pro 11: invalid differs from middle and maximum in 10 and 21 of 40 contexts |
+| `049E36F2/6` | Pro 11 Snapdragon (four) | `87008365/220` only (60000 against 1000 in the example) | reaches the polling request only; Laptop 7 Snapdragon: nothing |
+| `1FB53D4C/32` (`I_NPU_UTIL`) | Laptop 13", Pro 12" | nothing | confirmed (replay and graph) |
+| `1FB53D4C/43` (`I_DISP_PWR1`) | Laptop 13", Pro 12" | `110DF2A4/3` only (Windows telemetry only, plan H1) | confirmed (replay: no output changed) |
+| `1FB53D4C/10` | Laptop Studio 2 (dGPU blob) | `349D0E39/1` and `/4` | no limit; the two outputs have no path (H5) |
+| `1FB53D4C/21` | Laptop Studio 2 (both blobs) | `0B7B5350/64` (VPU power level request) | not a limit of ours; `/64` has no path (H5) |
+
+Consequence: `049E36F2/2` is an input that changes written outputs on four arm64 devices (throttle requests, K1). On Linux it has no source
+and is invalid, so the blob's fallback applies, which is not neutral on the Laptop 7 and Pro 11. It has to be counted in R3 for those
+devices (substitute or documented acceptance); nothing is decided yet.
+
+**Names.** The power tracker of the Pro 11 Snapdragon (`SurfacePowerTrackerCore.sys`, sha256 `01d951ad…`) has the same ordered name list
+as the x64 build `90ecc3be` for the interface `049E36F2`: `I_CPU_PWR`, `I_SYS_PWR`, `I_VPU_PWR`, `I_SYS_CHASSIS_PWR`, `I_MAXIM_CPU_PWR`,
+`I_MAXIM_SYS_PWR`, `I_GPU_PWR`, `I_SOC_PWR`, `I_USB_SOURCE_PWR`, and ends `…, O_DISCHARGE_EVENT, …, O_FAST_MAXIM_POLLING`. By the order
+(the channel numbers of that build are not read from the arm64 table itself [H]) `049E36F2/6` is `I_MAXIM_SYS_PWR`, `87008365/250` is
+`O_DISCHARGE_EVENT` and `/220` is `O_FAST_MAXIM_POLLING`. "Maxim" is the power monitor that feeds `I_SYS_PWR`-type values; both inputs are
+unprovided on Linux.
+
+**H3.**
+- `/220`: the name says fast polling of the Maxim power monitor. The only receivers of the interface GUID in the arm64 packages are the
+  SMF core, the CPU client, the SMF client and the power tracker (a scan of every file of the four packages, binary and text GUID forms;
+  Pro 12" additionally `SurfaceService.exe`). The decompiled SMF client and power tracker (`decomp/h-arm64-2026-12-15/`) have no code
+  string for it; the power tracker has the polling masks `PollingAllNodesEvery1SecondMask` and others as registry parameters. What
+  the tracker does with the value is not read [H]. While no Maxim input is provided on Linux the request has nothing to speed up.
+- `/300` (`O_CAMERA_AINR`): the only candidate receiver is the user-mode Surface Service: `SurfaceService.exe` contains the interface
+  GUID and the class `CSurfaceCameraAINRService` ("AINR Querying not supported") in every build that has the GUID (Pro 12" `452164a1…`,
+  the package folder `lap13_2_snap` `0595708d…`, also the Intel builds `244aa586…`, `ed124c4b…`, `27aee8c1…` and the Laptop 8 Snapdragon `3dbe7719…`). It is a
+  camera effect (AI noise reduction), not a power or thermal action. That the service takes channel 300 from the core is [H] (names
+  and class only; the `service` build of the Laptop 13" package `lap13_1_snap` was not kept in the package folder). This is **not** "Windows telemetry
+  only": the service acts on the camera.
+- `/250`: the name `O_DISCHARGE_EVENT` (Laptop 7 Snapdragon blob, inputs `28B7BD85/12` and the placeholder). The x64 battery drivers
+  register channel 250 of the interface; no arm64 battery driver was read. Receiver unknown.
+- Verdict: none of the three can be called "not needed" yet. `/300` is a camera feature, `/220` depends on inputs we do not provide, `/250`
+  is open.
+
+**H2.** The thermal policy driver of every 5G and Snapdragon build resolves fixed ACPI paths as strings: `\_SB.MSKN`, `\_SB.MJCT`,
+`\_SB.MBJ0`, `\_SB.CSW0` (Pro 10 5G `35192a70…`, Laptop 7 5G `c130aa06…`, Pro 11 Snapdragon `d5433c52…`, Laptop 7 Snapdragon the same;
+Pro 9 5G `c7f45b04…` only `\_SB.MSKN`, `\_SB.GPU0`), in line with the table recorded earlier (`MSKN/MJCT/MBJ0` to 103–105, `CSW0` to 200).
+- Pro 9 5G, public dump `surface_pro_9_5g`: `\_SB.TPOL.OPTS` lists the CPU clusters, `\_SB.GPU0`, `\_SB.PAGD` and `\_SB.MSKN`, and nothing
+  else; the blob has only `/103` there. `MSKN` has `_HID` `QCOM04BE`, which the INF of `qcthermalmdm.sys` binds (`QCOM04B4`–`QCOM04CE`:
+  "Qualcomm Mdm Sensor"; `MBJ0` `QCOM04B6`, `MJCT` `QCOM04BF`). The driver uses a QMI device (`QMIDeviceName`, QMI error work item) [C, strings].
+- Pro 10 5G binds `MSHW0592` (MBJ0), `MSHW0593` (MSKN), `MSHW0594` (MJCT); Laptop 7 5G `MSHW0715`, `0716`, `0717`; Pro 11 Snapdragon
+  `OEM2UPDX65MBJ0`, `…MSKN`, `…MJCT` (INF `surface_thermalmdm.inf`; the Pro 11 dump confirms `OEM2UPDX65MSKN/MBJ0/MJCT`) [C].
+- `CSW0` (`_HID` `QCOM0CC3` on Pro 11 and Laptop 7, `QCOM06C3` on the Pro 9 5G, `_CID` `QCOMFFE0`, depends on the NPU device `NSP0`): the
+  INF `qcSubsysThermalMgr.inf` binds `ACPI\QCOMFFE0` (sub-system thermal manager) [C].
+- So `/103–105` are throttle requests to the modem's thermal mitigation devices over QMI (skin, junction, board junction), `/200` one to
+  the NPU sub-system. Linux has no user-space path; a QMI thermal mitigation client is not known to me [H]. The requests act on hardware,
+  so they are not telemetry. Not classified "not needed": a modem that is not mitigated relies on its own firmware limits [H]. The
+  Pro 10 5G stays blocked by these outputs.
+
+**H4.** Handlers exist in the SMF client build of the affected devices (`b8cc2f69`, also in `e6f6b559`): the names
+`SmfFanSetOnTemperatureSamCommand`, `SmfFanSetRampTemperatureSamCommand`, `SmfFanSetMaximumSplTemperatureSamCommand`,
+`SmfFanSetCriticalTemperatureSamCommand`, `SmfFanProchotAssertSamCommand`, `SmfFanNormalChargeSamCommand`, `SmfFanSlowChargeSamCommand`,
+`SmfFanTrickleChargeSamCommand` [C, strings]. Replay of what the blobs send (60 random contexts, slider 1–10, posture and lid random;
+0.1 K):
+- Laptop 13": `/302` 3121 and `/304` 3131 always; `/305` 3201, 3221 or 3231; `/309` 3181–3251; `/310` 3191–3261; `/311` 3241, 3261 or 3271;
+  **`/307` and `/308` are always 0**, because their only input is the never-provided placeholder `99999999/1`.
+- Pro 12": `/308` 3261–3281; `/309` 3181–3251; `/310` 3191–3261; `/311` 3211–3271.
+- Whether the handler treats 0 as "leave as is" is not read [H]. Sent blindly it would be 0 K for the critical and PROCHOT temperature.
+  This is one more reason for the opt-in to stay off; it needs the handler in `b8cc2f69` before any profile sets `fan_thresholds`.
+
+**Not done.** H7 (unit of `B620798F/111–113`): needs the fan SPL handler and the EC side; no new evidence. G5 `/112` in the other
+clients: the Pro 10 client build (`463d42bc`) is the only decompiled `/112` reading; the builds of the Laptop 6, Laptop Studio 2 and Pro 9
+share the client `0d5efa50` and the Pro 10 5G, Laptop 7 5G, Pro 7+/8 and Pro 11 Snapdragon have builds of their own (`3db5fe38`, `f884dca0`,
+`18ed0894`, `91f69e69`) whose descriptor table for channel 112 was not read. `049E36F2/9` (USB-C power): no source found beyond the name.
+
 ## 3. Other devices
 `scripts/device-docs.py` shows, per device page, which of the four channels the blob has:
 - `CF2F6076/61` and `0B7B5350/70`: most Intel devices of 2020-2024 (Pro 7+, 8, 9, 10, Laptop 4 Intel/AMD, 5, 6, Go 1-3, Go 3/4,

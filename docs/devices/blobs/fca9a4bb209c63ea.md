@@ -27,7 +27,7 @@ Generated from the decoded SMF graph. Connections show where an input can influe
 | Channel | Name | Meaning |
 |---|---|---|
 | `049E36F2/2` | I_SYS_PWR | system power from the power meters, mW |
-| `049E36F2/6` | – | power-meter item (not analysed) |
+| `049E36F2/6` | I_MAXIM_SYS_PWR | system power from the Maxim power monitor (name from the table order) |
 | `049E36F2/9` | I_USB_SOURCE_PWR | power out of the USB-C ports, mW |
 | `28B7BD85/1` | I_BATT1_RSOC | charge level of battery 1, % |
 | `28B7BD85/3` | I_BAT_MAX1 | battery sustained power, mW |

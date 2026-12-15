@@ -45,7 +45,7 @@ flowchart LR
     end
     IN4 --> B
     subgraph IN5["not provided"]
-        I5_049E36F2["<b>power tracker items</b><br/>I_SYS_PWR; 6 power-meter item (not analysed)"]
+        I5_049E36F2["<b>power tracker items</b><br/>I_SYS_PWR; I_MAXIM_SYS_PWR"]
     end
     IN5 --> B
     B(["SMF blob<br/>257 lines, 14 block types"])
@@ -64,7 +64,7 @@ flowchart LR
     end
     B --> OUT2
     subgraph OUT3["logged only"]
-        O3_87008365["<b>client-computed channels</b><br/>O_FAST_MAXIM_POLLING; 250 not analysed"]
+        O3_87008365["<b>client-computed channels</b><br/>O_FAST_MAXIM_POLLING; O_DISCHARGE_EVENT"]
         O3_9BBB8910["<b>thermal throttle requests</b><br/>O_WTMF_NPU"]
     end
     B --> OUT3
@@ -88,7 +88,7 @@ Hardware validation and rollout gates are tracked in the [project plan](../plan.
 | Channel | Microsoft name | Meaning | Linux source | Status | Reaches limits |
 |---|---|---|---|---|---|
 | `049E36F2/2` | I_SYS_PWR | system power from the power meters, mW | – | not provided | – |
-| `049E36F2/6` | – | power-meter item (not analysed) | – | not provided | – |
+| `049E36F2/6` | I_MAXIM_SYS_PWR | system power from the Maxim power monitor (name from the table order) | – | not provided | – |
 | `049E36F2/9` | I_USB_SOURCE_PWR | power out of the USB-C ports, mW | Type-C ports (upper bound) | estimate | psys PL2 |
 | `28B7BD85/1` | I_BATT1_RSOC | charge level of battery 1, % | `BAT1/capacity` | provided | – |
 | `28B7BD85/3` | I_BAT_MAX1 | battery sustained power, mW | EC `0x53` | EC data (kernel#195 or debug device) | – |
@@ -120,7 +120,7 @@ Hardware validation and rollout gates are tracked in the [project plan](../plan.
 | `110DF2A4/2` | O_CRT | critical shutdown request at 2 (thermal policy of zone `TPOL`) | thermal action: power off | written | – |
 | `110DF2A4/3` | O_MINPWR2 | minimum-power flags (bit mask 0-7 of three controllers) | not needed on Linux: Windows telemetry only (minimum-power flags), which surface-power does not send: no client acts on it (the thermal-policy client registers channels 1 and 2 only); the power tracker and the telemetry driver record it [C] | not needed on Linux | – |
 | `87008365/220` | O_FAST_MAXIM_POLLING | fast power-meter polling | – | logged only | – |
-| `87008365/250` | – | not analysed | – | logged only | – |
+| `87008365/250` | O_DISCHARGE_EVENT | discharge event (name from the table order) | – | logged only | – |
 | `9BBB8910/5` | O_WTMF_GFX | throttle request for the GPU, % (100 = none) | GPU maximum frequency (i915, xe or devfreq; where the machine has one) | written | 100 / 100 / 0 |
 | `9BBB8910/20` | O_WTMF_E_CORES_C1 | throttle request for a CPU cluster, % (100 = none) | cpufreq `scaling_max_freq` of the cluster | written | – |
 | `9BBB8910/21` | O_WTMF_P_CORES_C2 | throttle request for a CPU cluster, % (100 = none) | cpufreq `scaling_max_freq` of the cluster | written | – |

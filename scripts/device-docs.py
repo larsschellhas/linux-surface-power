@@ -108,7 +108,7 @@ INPUTS = {
     (STATE, 42): ("I_DISP_PERCENT1", "display brightness, %", "backlight", "sysfs"),
     (STATE, 43): ("I_DISP_PWR1", "display power", "–", "none"),
     (SPT, 2): ("I_SYS_PWR", "system power from the power meters, mW", "–", "none"),
-    (SPT, 6): ("", "power-meter item (not analysed)", "–", "none"),
+    (SPT, 6): ("I_MAXIM_SYS_PWR", "system power from the Maxim power monitor (name from the table order)", "–", "none"),
     (SPT, 9): ("I_USB_SOURCE_PWR", "power out of the USB-C ports, mW", "Type-C ports (upper bound)", "estimate"),
     (COMPOSITE, 5): ("", "Xbox controller connected", "input devices", "sysfs"),
     (COMPOSITE, 112): ("I_CPU_TEMP_AVG", "averaged CPU temperature (client-computed)",
@@ -142,7 +142,7 @@ OUTPUTS = {
     ("349D0E39", 1): ("", "CPU register field, 8 bit (copy of 1FB53D4C/10; 255 without it)", "none known", "log"),
     ("349D0E39", 4): ("", "CPU register flag (1 while the dGPU target is above 25 W)", "none known", "log"),
     (COMPOSITE, 220): ("O_FAST_MAXIM_POLLING", "fast power-meter polling", "–", "log"),
-    (COMPOSITE, 250): ("", "not analysed", "–", "log"),
+    (COMPOSITE, 250): ("O_DISCHARGE_EVENT", "discharge event (name from the table order)", "–", "log"),
     (COMPOSITE, 300): ("O_CAMERA_AINR", "camera AI noise reduction allowed", "–", "log"),
 }
 WTMF = {1: "O_WTMF_CPU0", 2: "O_WTMF_CPU1", 3: "O_WTMF_CPU2", 4: "O_WTMF_CPU3", 5: "O_WTMF_GFX",
