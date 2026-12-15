@@ -400,6 +400,50 @@ channel value" (`Min` and `Max` commands: 111–113 are the maximum, 121–123 t
 "acoustic" string is in the SMF client or the power tracker of the Pro 10. The unit therefore cannot be settled from the Windows drivers; it needs the EC
 firmware's handler (not in our packages) or a measurement. Unchanged: [H: dB(A)], documentation only.
 
+### 2.10 Newer packages and the SMF client 1.174.34.0 (15.12.2026) [C files, H as marked]
+
+Checked on Microsoft's Download Center and update-history pages (all devices) and by unpacking the ten newer MSIs. Files:
+`raw/tools/fw/neu-2026-12-15/`, working note `raw/arbeitsordner/pakete-neustand-2026-12-15.md`.
+
+- **Newer MSI than our corpus (10):** Pro 8 (26.113.36653.0), Pro 10 (26.113.32670.0), Go 4 (26.112.26448.0), Laptop 7 Intel (26.114.42377.0),
+  Laptop 8 Intel (26.103.33337.0), Laptop 13" 1st Intel (26.102.28778.0), Laptop Ultra (26.111.13066.0), Pro 12th Intel
+  (26.103.33307.0), Pro 12" 2nd and Laptop 13" 2nd Snapdragon (26.112). All other MSIs equal ours.
+- **What changed in them (sha256 of the SMF client, blobs, thermal policy, core, power tracker, SAM image, old MSI against new):**
+  Pro 8: only the CPU client `18ed0894` (1.173.29.0) -> `0d5efa50` (1.174.34.0); both blobs, thermal policy, core and SAM
+  12.100.139 unchanged. Pro 10, Go 4: nothing. Laptop 7 Intel: only the SAM image 11.103.139 -> 11.301.139. Laptop 8 Intel
+  (6.30.135 -> 6.30.140), Laptop 13" Intel (6.38.165 -> 6.38.169), Laptop Ultra (6.68.102 -> 6.68.117): only the SAM image; their
+  MPTF blobs are unchanged where the old file was kept (Ultra, Laptop 13" 2nd). Pro 12th Intel and Pro 12" 2nd: no old MSI kept, not comparable.
+- **The client reaches the Tiger Lake devices by Windows Update too.** The catalogue package "Surface SurfaceSystemManagement Driver Update
+  (1.174.34.0)" is one 197,189-byte cab; its `SurfaceIhvCpuSmfClient.sys` is `0d5efa50eb71c14f2b65aeec5b28847e35d4a5add2677c8cc315463256dbae32`,
+  our build; hardware ids `surfacesmftigerlakeclient`, `…alderlake…`, `…raptorlake…`, `…meteorlake…`. The update histories list it for 14 Intel
+  devices (Aug – Nov 2026), among them Pro 7+ and Pro 8, which so far had `18ed0894`. Their Download Center MSIs for the Pro 7+ still carry the old one.
+- **Pro 8 write path, old against new client (`18ed0894` against `0d5efa50`) [C, descriptor tables read from `.data`, tables A–D equal in all 19
+  entries, cross-checked by a diff of the two table dumps]:** target, register, mask, position and unit are identical for every channel the
+  blob writes through the CPU client: PL1 (MMIO `0x59a0`), PL2 (MMIO `0x59a4`), PL4 (MSR `0x601`), psys PL1/PL2 (MSR `0x65c`, 1/8 W,
+  enable and clamp bits `0x18000`), PL3 (MSR `0x615`), PL1 window (`CF2F6076/61`, MMIO `0x59a0`, same 28-entry round-up table), 70 and 71 (no
+  register). Handler arithmetic (value x 8 / 1000, read-modify-write, MSR and MMIO) is the same. So the daemon's Pro 8 and Pro 7+ output
+  mapping, derived from `18ed0894`, holds for `0d5efa50` [C]. Tables E (Meteor Lake, channel 52 now at `0x59a0` bit 32 instead of `0x59a4`
+  bit 0) and the new table F (`MSHW0600`, `0B7B5350/60, /61`, `CF2F6076/65`, MMIO `0x5e90`) differ; the Pro 8 uses table A.
+- **Channel 70 on Intel types: same in both builds [C].** Flag 1 for value 1, then SAM TMP request `0x1b` (category 3, target 1, length 0) or
+  the ACPI method `DPHT` (research 2.8); the second flag value (2, TMP `0x1e` with four payload bytes) exists only in the Qualcomm
+  module of the new build (the PowerLimitType request `0x8888214c` for channels 54, 55, 63 as well), so the Pro 8 and Pro 7+ are not touched. Open [H]: the
+  new build passes the request buffer with length 11 (zeroed, four bytes more), the old one with 7 and never sets the instance byte in this
+  function; whether the frame on the wire differs was not traced. A measurement of the Pro 8 would settle whether the instance is 0.
+- **New in `0d5efa50` and not traced [H]:** a hook in the limit-row loader (an optional callback at core-handle offset
+  `+0xe0`, call at `0x14000ef7c`; if it returns 0 the client skips its own parse of that row). Whether the SMF core calls through it is open.
+- **Laptop 7 Intel, SAM 11.103.139 -> 11.301.139 (TMP `0x24` handler re-analysed with the method of 2.6) [C, static]:** the image
+  (643,072 bytes, uncompressed, load base `0x10080000`) is the `.fwimg` minus its first 1644 bytes (its capsule size field is `ffffffff`);
+  the method reproduces the old image (control sha equal). Handler code (generic Thermal handler at `0x100dd5a8`, the 0x24 branch at
+  `0x100ddb44-0x100ddb62`), the whole closure of the Thermal descriptor (202 functions) and of the Fan descriptor (105) are
+  code-identical, the sensor tables (hardware 1-5, virtual 9-11, constants, weights, variant selection) equal; so the findings of 2.6 carry
+  over: sensor in byte 0, whole kelvin, 16 bits in 0.1 K, no clamp, 0 = factory state, lost at an EC restart. 3834 of 3894 functions are
+  identical; changes elsewhere [H, purpose unknown]: a new SAM request `0x09` (flag selecting a `0xfb` mask and 3 retries), a new gate in the
+  battery percent-of-capacity function (constants 90, 96, 99, 100; possibly a charge-limit rule), small constant tables. No new fan, power or
+  thermal request id. Work files (scratchpad of the session, not kept): decompiles and `ct-*.txt` tables of both images.
+- **Windows Update ahead of the MSIs:** SAM images that exist for update clients only (history, 2026): Laptop 5 15.600.139, Laptop Go 3
+  12.400.139, Pro 10 5G 41.500.139, Laptop Ultra 6.68.137; they are neither in the catalogue nor in an MSI on Microsoft's pages.
+  The TMP `0x24` handler analysis (2.6) is therefore not repeated for them; Laptop 5 and Laptop Go 3 had no handler in the images we have.
+
 ## 3. Other devices
 `scripts/device-docs.py` shows, per device page, which of the four channels the blob has:
 - `CF2F6076/61` and `0B7B5350/70`: most Intel devices of 2020-2024 (Pro 7+, 8, 9, 10, Laptop 4 Intel/AMD, 5, 6, Go 1-3, Go 3/4,
