@@ -430,11 +430,11 @@ Checked on Microsoft's Download Center and update-history pages (all devices) an
   new build passes the request buffer with length 11 (zeroed, four bytes more), the old one with 7 and never sets the instance byte in this
   function; whether the frame on the wire differs was not traced. A measurement of the Pro 8 would settle whether the instance is 0.
 - **New in `0d5efa50` and not traced [H]:** a hook in the limit-row loader (an optional callback at core-handle offset
-  `+0xe0`, call at `0x14000ef7c`; if it returns 0 the client skips its own parse of that row). Whether the SMF core calls through it is open.
+  `+0xe0`, one call site in the loader; if it returns 0 the client skips its own parse of that row). Whether the SMF core calls through it is open.
 - **Laptop 7 Intel, SAM 11.103.139 -> 11.301.139 (TMP `0x24` handler re-analysed with the method of 2.6) [C, static]:** the image
   (643,072 bytes, uncompressed, load base `0x10080000`) is the `.fwimg` minus its first 1644 bytes (its capsule size field is `ffffffff`);
-  the method reproduces the old image (control sha equal). Handler code (generic Thermal handler at `0x100dd5a8`, the 0x24 branch at
-  `0x100ddb44-0x100ddb62`), the whole closure of the Thermal descriptor (202 functions) and of the Fan descriptor (105) are
+  the method reproduces the old image (control sha equal). Handler code (the generic Thermal handler and its 0x24 branch; addresses in the local raw
+  note), the whole closure of the Thermal descriptor (202 functions) and of the Fan descriptor (105) are
   code-identical, the sensor tables (hardware 1-5, virtual 9-11, constants, weights, variant selection) equal; so the findings of 2.6 carry
   over: sensor in byte 0, whole kelvin, 16 bits in 0.1 K, no clamp, 0 = factory state, lost at an EC restart. 3834 of 3894 functions are
   identical; changes elsewhere [H, purpose unknown]: a new SAM request `0x09` (flag selecting a `0xfb` mask and 3 retries), a new gate in the

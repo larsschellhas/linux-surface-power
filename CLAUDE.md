@@ -114,7 +114,7 @@ itself, in this order. Paths: `raw/` = `docs/research/raw/`, working folder = `r
    code under `raw/tools/fw/decomp/`, notes in `raw/arbeitsordner/` (for example `pl3-treiberbeleg.md`). Always check the sha256
    (same build?). For every output the report touches: platform type of the device, then descriptor table, then the entry of the
    channel: **target (MSR, MMIO or EC), register, bit mask, bits set, unit**. Channel numbers are decimal. In the entry the fields
-   come before channel and GUID (write handler: `puVar9[6]` channel, `puVar9[7]` GUID).
+   come before channel and GUID (write handler: channel is element 6, GUID element 7 of the entry, zero-based).
 9. **Daemon code:** which path is really written on this device (adapter, profile options, hold/guard)? Compare with step 8: same
    register, same bits, same unit? Every deviation goes into `deviations.md`, with its consequences.
 10. **Firmware state of the device:** start values differ per device (PL4 0 on the SB3, MMIO copy 28/35 W on a Pro 10, PL3 start
