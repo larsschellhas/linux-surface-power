@@ -378,10 +378,27 @@ Pro 9 5G `c7f45b04…` only `\_SB.MSKN`, `\_SB.GPU0`), in line with the table re
 - Whether the handler treats 0 as "leave as is" is not read [H]. Sent blindly it would be 0 K for the critical and PROCHOT temperature.
   This is one more reason for the opt-in to stay off; it needs the handler in `b8cc2f69` before any profile sets `fan_thresholds`.
 
-**Not done.** H7 (unit of `B620798F/111–113`): needs the fan SPL handler and the EC side; no new evidence. G5 `/112` in the other
-clients: the Pro 10 client build (`463d42bc`) is the only decompiled `/112` reading; the builds of the Laptop 6, Laptop Studio 2 and Pro 9
-share the client `0d5efa50` and the Pro 10 5G, Laptop 7 5G, Pro 7+/8 and Pro 11 Snapdragon have builds of their own (`3db5fe38`, `f884dca0`,
-`18ed0894`, `91f69e69`) whose descriptor table for channel 112 was not read. `049E36F2/9` (USB-C power): no source found beyond the name.
+**G5 `/112`, follow-up (15.12.2026) [C, descriptor tables].** The input descriptor of channel 112 is the record `(127, 0, 16, 0, 1, 0, 433, 0, 0, 0, 112, 0)`
+(u32 words: field mask 0x7F, shift 16, MSR 433 = `0x1B1`, channel 112), found once in the `.data` of every IhvCpu client build that a
+blob with `/112` ships with: `463d42bc` (Pro 10), `0d5efa50` (Laptop 6, Laptop Studio 1 and 2, Pro 9, Laptop 5, Laptop 7 Intel, Pro 11 Intel, Laptop 4 Intel,
+Go 3, Laptop Go 2 and 3), `3db5fe38` (Pro 10 5G), `f884dca0` (Laptop 7 5G), `18ed0894` (Pro 7+, Pro 8), `8030e5ac` (SB3). All equal: package
+thermal status, bits 22:16, no second record for the channel. So "one register read, no averaging" holds for every x64 device with this blob input
+(the conversion code itself was read only in the Pro 10 build, but a table equal in all builds leaves no other source). On arm64 the two builds
+`91f69e69` (Pro 11 Snapdragon) and `28f3e0f5` (Laptop 13", Laptop 7 Snapdragon, Pro 12") carry the same record, although an arm64 core
+has no `rdmsr`; where `/112` comes from there (the clients also hold a `ThermalPolicyClient_QC_Plugin`) is not read [H]. `coretemp` does not exist on
+arm64, so the input stays invalid there; it only feeds the fan noise floor `B620798F/121`.
+
+**Power tracker table, channel numbers (15.12.2026) [C].** In the arm64 power tracker (`01d951ad`) each record holds the name pointer one record before the
+GUID and channel it belongs to, so a name goes with the channel of the *previous* record. By that reading: `I_SYS_PWR` 2, `I_MAXIM_SYS_PWR` 6,
+`O_DISCHARGE_EVENT` 250, `O_FAST_MAXIM_POLLING` 220, category `GenericNode` for the last two. This turns the table-order argument above into a
+read channel number. The code that consumes the two nodes (polling masks in the registry) was not found by a search for the channel numbers
+and constants in the decompiled tracker and SMF client: what `/220` does with its value is still unread [H].
+
+**H7 (15.12.2026).** The SMF client has no unit string for the fan SPL: its trace texts say "set maximum / minimum spl limit to control
+channel value" (`Min` and `Max` commands: 111–113 are the maximum, 121–123 the minimum, as in the table of `research/11`), and the power tracker lists
+`I_FAN1_SPL` to `I_FAN10_SPL` and `…SPL2` as inputs without a unit. The same client reads the system SPL (FAN `0x13`) as an input. No "dB", "dBA" or
+"acoustic" string is in the SMF client or the power tracker of the Pro 10. The unit therefore cannot be settled from the Windows drivers; it needs the EC
+firmware's handler (not in our packages) or a measurement. Unchanged: [H: dB(A)], documentation only.
 
 ## 3. Other devices
 `scripts/device-docs.py` shows, per device page, which of the four channels the blob has:
