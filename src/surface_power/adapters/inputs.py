@@ -115,10 +115,17 @@ class HwmonTemperatures(Source):
     index to another device (7.3.6-1-surface: base thermal hwmon5 -> hwmon11, hwmon5 then a fan [M, 24.11.2026]).
 
     A sensor whose source is there but cannot be read keeps its last value for SENSOR_HOLD_MS and is listed in `held` meanwhile
-    (spec inputs 7.1); after that it is invalid. A sensor whose source is gone (absent) is invalid at once."""
+    (spec inputs 7.1); after that it is invalid. A sensor whose source is gone (absent) is invalid at once.
+
+    A reading outside the range of the blob's input line (`set_ranges`, FR-I2) counts as a failed read: it never reaches the engine
+    and is never the value that is held (spec inputs 2, DH-5). The thermal actions ask at far lower temperatures than the top of the
+    range (AC-R17), so a reading above it is a broken sensor, not a hot machine."""
 
     def __init__(self, root: str = "/"):
         self.root = root
+        self.ranges: dict[ChannelRef, tuple[float, float]] = {}
+        self.range_logged_ms: dict[ChannelRef, int] = {}
+        self.range_bad: set[ChannelRef] = set()           # out of range at the last read, already logged
         self.lookups = 0
         self.paths, self.devices = self._resolve()
         self.channels = set(self.paths)
@@ -131,11 +138,35 @@ class HwmonTemperatures(Source):
         self.held: set[ChannelRef] = set()                 # channels whose value of the last read() is a held one
         self.hold_logged_ms: dict[ChannelRef, int] = {}
 
+    def set_ranges(self, ranges: dict[ChannelRef, tuple[float, float]]) -> None:
+        """The validity range (min, max, in the unit of the blob, 0.1 K) of the input lines the blob reads (FR-I2)."""
+        self.ranges = {r: (lo, hi) for r, (lo, hi) in ranges.items() if lo < hi}
+
+    def _check_range(self, out: dict[ChannelRef, float | None], now_ms: int) -> None:
+        """A reading outside the input line's range is a failed read (spec inputs 2): the hold rule 7.1 takes over, so it is neither
+        used nor kept as the last value."""
+        for ref, v in out.items():
+            rng = self.ranges.get(ref)
+            if v is None or rng is None:
+                continue
+            if rng[0] <= v <= rng[1]:
+                self.range_bad.discard(ref)
+                continue
+            out[ref] = None
+            # Once per episode, and not more than once a minute for a sensor that goes in and out of range.
+            if ref not in self.range_bad and now_ms - self.range_logged_ms.get(ref, -SENSOR_HOLD_MS) >= SENSOR_HOLD_MS:
+                self.range_bad.add(ref)
+                self.range_logged_ms[ref] = now_ms
+                self.events.append(("warning", f"input {ref} reads {(v - ZERO_C) / 10:.1f} °C, outside the blob's range "
+                                               f"{(rng[0] - ZERO_C) / 10:.1f} … {(rng[1] - ZERO_C) / 10:.1f} °C: treated as a failed read "
+                                               "(spec inputs 2)"))
+
     def reset_hold(self) -> None:
         """No value from before this point is held any more (resume)."""
         self.last.clear()
         self.failing_since.clear()
         self.held = set()
+        self.range_bad.clear()
 
     def _forget(self, ref: ChannelRef) -> None:
         """The source of `ref` is gone: its last value says nothing about the next one."""
@@ -255,6 +286,7 @@ class HwmonTemperatures(Source):
                 where = sorted({os.path.basename(os.path.dirname(self.paths[r])) for r in back})
                 self.events.append(("notice", f"input {', '.join(map(str, back))} back ({', '.join(where)})"))
             self.absent_now = absent
+        self._check_range(out, now_ms)
         self._hold(out, now_ms)
         return out
 
@@ -1316,7 +1348,8 @@ def default_sources(root: str = "/") -> list[Source]:
 class InputReader:
     """Collects all sources for the channels a blob reads. Channels nobody provides are reported once and stay invalid."""
 
-    def __init__(self, wanted: Iterable[ChannelRef], sources: list[Source]):
+    def __init__(self, wanted: Iterable[ChannelRef], sources: list[Source],
+                 ranges: dict[ChannelRef, tuple[float, float]] | None = None):
         self.wanted = set(wanted)
         self.sources = sources
         provided = set().union(*(s.channels for s in sources)) if sources else set()
@@ -1325,6 +1358,8 @@ class InputReader:
         for s in sources:
             if hasattr(s, "restrict"):
                 s.restrict(self.wanted)
+            if ranges and hasattr(s, "set_ranges"):
+                s.set_ranges(ranges)
 
     @property
     def absent(self) -> set[ChannelRef]:

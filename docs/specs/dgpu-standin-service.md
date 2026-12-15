@@ -132,6 +132,8 @@ hold it next to the blob parser, the EC transport and all other outputs.
 - **Sleep:** the daemon pauses before `nvidia-suspend.service` (B16, [supervisor section 7](supervisor.md)). It leaves the cap set
   and makes no NVML or helper call during the pause. The next sample after resume sends the cap or its removal again.
 - **Release failures:** only a permanent error (6, errors) or five in a row end the stand-in; until then the cap stays remembered and marked.
+- **Sampling errors (B27):** five failed samples in a row end the stand-in for now, not for the run: it tries again every minute through the gate
+  and comes back at the first good sample (`outputs.md` 6, failures). A release failure and a permanent error stay as they were.
 - **Dry-run and observe-only** (`outputs.md` 6.2): the gate and the readings as above; the daemon does not contact the helper.
 
 ## 7. Saying that it does not act (G4) [D]

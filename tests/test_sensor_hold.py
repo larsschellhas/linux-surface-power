@@ -106,6 +106,98 @@ class SourceTest(unittest.TestCase):
         self.assertLessEqual(len(self.src.drain_events()), 4)
 
 
+class RangeTest(unittest.TestCase):
+    """SH-10 .. SH-15: a reading outside the blob's input range is a failed read (spec inputs 2, FR-I2, DH-5)."""
+
+    RANGE = {SKIN: (2731.0, 3681.0)}                 # 0 .. 95 °C, as the blobs of the Intel devices
+    COLD = -273150                                   # 0 K: a sensor that reads nothing
+
+    def setUp(self):
+        self.fs = FakeSys()
+        self.fs.write(SKIN_FILE, 45000)
+        self.src = inp.HwmonTemperatures(self.fs.root)
+        self.src.restrict({SKIN, CPU})
+        self.src.set_ranges(self.RANGE)
+
+    def tearDown(self):
+        self.fs.cleanup()
+
+    def test_sh10_a_reading_outside_the_range_is_not_used_and_the_last_value_is_held(self):
+        good = self.src.read(0)[SKIN]
+        for t, mc in ((1000, -1000), (2000, self.COLD), (3000, 96000), (4000, 105000), (5000, 6553500)):
+            self.fs.write(SKIN_FILE, mc)
+            self.assertEqual(self.src.read(t)[SKIN], good, mc)
+            self.assertEqual(self.src.held, {SKIN}, mc)
+
+    def test_sh11_the_edges_of_the_range_are_valid(self):
+        for t, mc, dk in ((0, 0, 2731), (1000, 95000, 3681)):
+            self.fs.write(SKIN_FILE, mc)
+            self.assertEqual(self.src.read(t)[SKIN], dk)
+            self.assertEqual(self.src.held, set())
+
+    def test_sh12_without_an_earlier_value_a_reading_outside_the_range_is_invalid_at_once(self):
+        for mc in (self.COLD, 105000):
+            src = inp.HwmonTemperatures(self.fs.root)
+            src.restrict({SKIN})
+            src.set_ranges(self.RANGE)
+            self.fs.write(SKIN_FILE, mc)
+            self.assertIsNone(src.read(0)[SKIN], mc)
+            self.assertEqual(src.held, set())
+
+    def test_sh13_a_reading_outside_the_range_is_never_the_value_that_is_held(self):
+        for bad in (self.COLD, 120000):
+            self.fs.write(SKIN_FILE, 45000)
+            src = inp.HwmonTemperatures(self.fs.root)
+            src.restrict({SKIN})
+            src.set_ranges(self.RANGE)
+            good = src.read(0)[SKIN]
+            self.fs.write(SKIN_FILE, bad)
+            src.read(1000)
+            break_read(self.fs, SKIN_FILE)                            # now the read fails as well
+            self.assertEqual(src.read(2000)[SKIN], good, bad)
+            self.assertEqual(src.held, {SKIN})
+            mend_read(self.fs, SKIN_FILE, 45000)
+
+    def test_sh14_after_60_s_outside_the_range_it_is_invalid_and_the_log_names_it_once(self):
+        good = self.src.read(0)[SKIN]
+        self.fs.write(SKIN_FILE, 120000)
+        for t in range(1000, 61000, 1000):
+            self.assertEqual(self.src.read(t)[SKIN], good, t)
+        self.assertIsNone(self.src.read(61000)[SKIN])                # 60 s after the first reading outside the range
+        self.assertEqual(self.src.held, set())
+        texts = [text for _prio, text in self.src.drain_events()]
+        self.assertEqual(sum("outside the blob's range" in t and str(SKIN) in t for t in texts), 1, texts)
+        self.assertEqual(sum("invalid now" in t for t in texts), 1, texts)
+
+    def test_sh14_a_good_reading_ends_it(self):
+        self.src.read(0)
+        self.fs.write(SKIN_FILE, self.COLD)
+        self.src.read(1000)
+        self.fs.write(SKIN_FILE, 46000)
+        self.assertEqual(self.src.read(2000)[SKIN], inp.mc_to_dk(46000))
+        self.assertEqual(self.src.held, set())
+
+    def test_sh15_a_held_value_inside_the_range_still_counts_for_the_thermal_actions(self):
+        """The last good value is what is held: a sensor at 70 °C that then reads 120 °C keeps asking at 70 °C, not at 120 °C."""
+        self.fs.write(SKIN_FILE, 70000)
+        self.assertEqual(self.src.read(0)[SKIN], inp.mc_to_dk(70000))
+        self.fs.write(SKIN_FILE, 120000)
+        self.assertEqual(self.src.read(1000)[SKIN], inp.mc_to_dk(70000))
+        self.assertEqual(self.src.held, {SKIN})
+
+    def test_a_channel_without_a_range_is_not_checked(self):
+        """The CPU package (102) is not an input line of the blobs, so it has no range."""
+        self.fs.write("sys/class/hwmon/hwmon8/temp1_input", 150000)
+        self.assertEqual(self.src.read(0)[CPU], inp.mc_to_dk(150000))
+
+    def test_ranges_with_min_not_below_max_are_ignored(self):
+        src = inp.HwmonTemperatures(self.fs.root)
+        src.restrict({SKIN})
+        src.set_ranges({SKIN: (0.0, 0.0)})
+        self.fs.write(SKIN_FILE, self.COLD)
+        self.assertEqual(src.read(0)[SKIN], inp.mc_to_dk(self.COLD))
+
+
 class BaseSensorTest(unittest.TestCase):
     """SH-6: a source that is gone is absent, not held (spec supervisor 4.1)."""
 
@@ -226,6 +318,26 @@ class DaemonHoldTest(unittest.TestCase):
         d.cycle(t0 + 60000)                                          # 60 s after the first failed read
         self.assertEqual(d.state, "emergency")
         self.assertLessEqual(self.pl1(), seen[-1])                   # the emergency raises nothing (spec supervisor 4.2)
+        d.stop()
+        self.assertEqual(self.pl1(), FIRMWARE_PL1)
+
+    def test_sh10_a_bogus_cold_reading_does_not_release_the_limit_and_ends_in_the_emergency(self):
+        """A skin sensor that suddenly reads 0 K (a broken sensor) looked like "cold" and released the limit without any emergency
+        (DH-5). Now it is a failed read: held for 60 s, then the emergency (spec inputs 7.1)."""
+        d = self.start()
+        t0 = self.heat(d)
+        throttled = self.pl1()
+        self.fs.write(SKIN_FILE, -273150)
+        seen = []
+        for t in range(t0, t0 + 60000, 1000):
+            d.cycle(t)
+            self.assertEqual(d.state, "control", t)
+            seen.append(self.pl1())
+        self.assertEqual(seen, sorted(seen, reverse=True))           # never up on the bogus value
+        self.assertLessEqual(seen[0], throttled)
+        self.assertEqual(self.status()["inputs_held"], [str(SKIN)])
+        d.cycle(t0 + 60000)
+        self.assertEqual(d.state, "emergency")
         d.stop()
         self.assertEqual(self.pl1(), FIRMWARE_PL1)
 

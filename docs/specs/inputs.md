@@ -1,6 +1,6 @@
 # Spec: input adapters
 
-Version 0.12, 13.12.2026 (0.12: kept DPTF descriptors and the lid switch are the default, sections 4 and 6; 0.11: opt-in DPTF and lid experiments; 0.10: reader states and source selection clarified; 0.9: section 7.3, `1FB53D4C/31` keeps its last value too, B25; 0.8: section 7.2, the platform profile and the power source keep their last value too; 0.7: a temperature sensor that cannot be read keeps its last value, section 7.1; two statements marked as not implemented; 0.6: a detached base battery is not asked, B14; posture 2 measured; 0.3: base sensors absent and looked up again, B13; 0.4: section 5 checked in the SB3 display client, G1; 0.5: measured under Windows, no nits estimate). Implements FR-I1 – FR-I8, NFR-11. Tests: AC-I1 – AC-I3. Markers as in `blob-format.md`.
+Version 0.13, 15.12.2026 (0.13: the range check of FR-I2 is implemented for the temperatures, sections 2 and 7.1; 0.12: kept DPTF descriptors and the lid switch are the default, sections 4 and 6; 0.11: opt-in DPTF and lid experiments; 0.10: reader states and source selection clarified; 0.9: section 7.3, `1FB53D4C/31` keeps its last value too, B25; 0.8: section 7.2, the platform profile and the power source keep their last value too; 0.7: a temperature sensor that cannot be read keeps its last value, section 7.1; two statements marked as not implemented; 0.6: a detached base battery is not asked, B14; posture 2 measured; 0.3: base sensors absent and looked up again, B13; 0.4: section 5 checked in the SB3 display client, G1; 0.5: measured under Windows, no nits estimate). Implements FR-I1 – FR-I8, NFR-11. Tests: AC-I1 – AC-I3. Markers as in `blob-format.md`.
 
 ## 1. Interface
 - **Adapter role:** each adapter owns one or more device input channels (`GUID/channel`). On `read(now_ms)` it returns `{channel: value | None}` in blob units. `None` means invalid.
@@ -42,8 +42,16 @@ Version 0.12, 13.12.2026 (0.12: kept DPTF descriptors and the lid switch are the
 The placeholder channel `99999999-…/1` (`blob-format.md` 5.2b) is never provided and is not reported as missing.
 
 Readings outside the input-line range (`blob-format.md` 5.1) are invalid (FR-I2) [H: the Windows client reports a range error and drops the value].
-**Not implemented** (found 28.11.2026): no code checks the range; a reading outside it reaches the engine, and since 7.1 it is also
-the value that is held if the next reads fail [C].
+**Implemented for the temperatures of the hwmon adapter** (15.12.2026, DH-5, B20/B21; maintainer, 15.12.2026): the daemon hands the range of every
+input line of the blob to the adapter; a reading outside it, below or above, counts as a failed read, so the hold rule of 7.1 applies (held for up to
+60 s, then invalid and the emergency rules), and it is never the value that is held. The edges are valid. A reading above the range is a
+broken sensor, not a hot machine: the thermal actions ask at far lower temperatures (the safety run, AC-R17, drives them up to the top of
+the range, and a hot machine reaches them there); with a held value inside the range they go on asking. Nothing valid left, no command
+can be asked for and the limits only stay or fall (`supervisor.md` 4). A first version of 15.12.2026 passed readings above the range on; that is
+dropped [D] after the maintainer's decision. A channel without an input line of the blob (the CPU package 102) has
+no range and is not checked. The range of the Intel blobs is 0 – 95 °C (2731 – 3681 or 3682 in 0.1 K) [C, 24 blobs of the corpus]; only the
+Laptop 3 (AMD) blob has 25 – 95 °C, a device outside this adapter's scope. The other inputs (power data, brightness, ...) have no range check yet [H: not needed
+for them so far].
 
 **Availability of the SAM temperature sensors (`2E8B14C2/5xx`) [C, registry read 23.11.2026].** The hwmon source `surface_thermal` exists only
 where the kernel registry has the TMP sensor node `01:03:01:00:02`: Book 3, Pro 9/10/11 and Pro 12 Intel, Laptop 5, Laptop 6, Laptop Studio 2. It is
@@ -191,11 +199,13 @@ Applies to the hwmon temperatures of section 2: SAM sensors (501-599), base sens
 - **Safety:** see the [core-input loss and recovery rules](supervisor.md#4-emergency-rules-fr-s4-d).
 - **Shown:** `status.json` `inputs_held`; the journal names the sensor when a hold starts (at most once a minute per sensor) and when
   it ends without a value. The time series records the held value, which is what the engine got.
+- **Outside the range (15.12.2026):** a reading outside the input line's range is a failed read in every respect above; the journal names the
+  sensor, the reading and the range once per episode (`input … reads 120.0 °C, outside the blob's range 0.0 … 95.0 °C`).
 - **Windows:** on a failed read or a value out of range, the SB3 base thermal client sends no update [C]; that the core then goes on
   with the old value is [H]. The temperature clients of other devices are other builds and have not been read [H] (DV-12). The
   limit of 60 s is ours.
 - **Tests:** `tests/test_sensor_hold.py` SH-1 … SH-9, on a fake sysfs. On the SB3 15", sensor 605 was held on 05.12.2026 and read successfully again 7 s later, without an emergency [M]. This observed the hold and recovery. The timeout remains covered by the fake-sysfs tests. Local source: `raw/arbeitsordner/langzeit/2026-12-07.md`.
-  SH-1 hold and its end; SH-2 a good read restarts the time; SH-3 nothing to hold; SH-4 unparsable text; SH-5 resume; SH-6 absent
+  SH-1 hold and its end; SH-2 a good read restarts the time; SH-10 – SH-15 range: outside the range held (below and above), edges valid, nothing earlier invalid at once, never held, 60 s end with one log line, a good read ends it, the held value inside the range; a daemon with a bogus cold reading keeps lowering and ends in the emergency; SH-3 nothing to hold; SH-4 unparsable text; SH-5 resume; SH-6 absent
   base sensor; SH-7 the limit stays throttled until the emergency, which raises nothing (`supervisor.md` 4.2); SH-8 held values do not end the
   emergency; SH-9 nor a temperature emergency.
 
@@ -239,6 +249,9 @@ missing source is evaluated by the [startup control rules](supervisor.md#2-devic
   `power/control` is `auto`: `runtime_status` `active` means in use. Otherwise (runtime PM off) a process with the node open counts
   (`/proc/*/fd`, root sees all).
 - **Docks:** number of USB devices with vendor `045e` and product `0900`, `0857` or `09a9`.
+  Measured with a Surface Dock 2 over Surface Connect (SB3 15", 15.12.2026) [M]: the dock shows the hub `045e:09a9` once (its other hubs
+  `09aa`, `09b3`, `09b4` and the dock itself `09ac` are not in the set; the Book's own hubs `0c12`–`0c15` stay without the dock), so the count is 1; it rises about 10 s after the
+  supply comes online and falls with or 1 s before it. No SB3 blob reads this channel. Whether Windows counts the same hubs is not measured.
 
 ### 8.3 Battery current (`28B7BD85/12`)
 - Windows: `_BST` rate (mW) · 1000 / present voltage (mV), positive while the state is exactly "discharging", else negative.
@@ -249,9 +262,6 @@ missing source is evaluated by the [startup control rules](supervisor.md#2-devic
 - SSAM request, target category `0x02` (BAT), target 1 (SAM), instance 1, command `0x1A` (level) and `0x69` (flag), one-byte answer.
   The EC also sends events with the same command IDs when the values change.
 - Interim transport: the debug device (section 6), every 10 s and after resume [D]. Without the debug device the channels are
-  Measured with a Surface Dock 2 over Surface Connect (SB3 15", 15.12.2026) [M]: the dock shows the hub `045e:09a9` once (its other hubs
-  `09aa`, `09b3`, `09b4` and the dock itself `09ac` are not in the set; the Book's own hubs `0c12`–`0c15` stay without the dock), so the count is 1; it rises about 10 s after the
-  supply comes online and falls with or 1 s before it. No SB3 blob reads this channel. Whether Windows counts the same hubs is not measured.
   not provided. A kernel attribute next to the `dptf` group is planned (OD-3).
 - [M] `0x1A` answers on the Surface Pro 9 (value 20 at 90 % charge, tester). `0x69` gives no answer there, and its blob does not read `/16`: the daemon sends only the query whose channel the blob reads.
 

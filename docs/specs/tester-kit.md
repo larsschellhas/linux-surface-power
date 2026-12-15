@@ -10,7 +10,7 @@ Markers as in `blob-format.md`.
 1. **Before anything:** only one kit at a time; what an earlier run did not undo is undone first. Preflight (read only), the kernel check (3a), a
    notice for a checkout older than 14 days.
 2. **The disclaimer and one question per risk class** (6.3), then the run goes on by itself.
-3. **S1 to S5** (6). Without the load test a 120 s dry-run of the daemon runs instead of S2.
+3. **S1 to S6** (6; S6 only where the blob has the sensor offset output). Without the load test a 120 s dry-run of the daemon runs instead of S2.
 4. **Undo, summary, result file** (9), an optional free-text note, and with `gh` the offer to put the file into the device's issue.
 
 Options: `--yes` (read and load questions only), `--no-load`, `--no-module`, `--no-issue`. Code: `tools/check.py` and `tools/kit/`.
@@ -105,7 +105,9 @@ See the [original findings](../archive/tester-kit-build-and-validation.md) for t
 
 Suspend and daemon control are covered by the separate [supervised control test](../control-test.md).
 
-Device-specific extras (for example the fan 2 test of D7) can plug in as further stages with the same rules (none is built).
+| S6 sensor offset | shifts temperature sensor 9 by +2.0 K, reads it four times 5.5 s apart before, after the shift and after setting 0 (12 s settle each); the kernel's `temp9_offset` where it exists, the debug device otherwise (6.6) | writes one value to the controller | ~1 min | whether the controller applies `A79674B4/509` on this model; plan F15, D15 |
+
+Device-specific extras (for example the fan 2 test of D7) plug in as further stages with the same rules; S6 is the first.
 
 ### 6.2 Unlock chain
 **Decision of the maintainer, 27.11.2026:** going back and forth for every partial test is too slow; testers get the decision. S0–S2 are open on every SMF
@@ -224,6 +226,38 @@ device, S3–S5 on every Intel device with a profile. Within one run:
   writes limits back.
 
 Raising a limit above the firmware value (what removes DV-8 on the Pro 10) is not part of the kit; it belongs to a control run.
+
+### 6.6 S6 in detail (plan F15; maintainer's decisions 15.12.2026)
+**Why.** The kernel interface for the offset (`temp9_offset`, kernel#212) is proven completely on no device except one measurement on a Go 1; every
+other device group needs its own evidence before `has_offset` is set (`CLAUDE.md`, kernel changes). The firmware read (`research/12` 2.6) is static.
+S6 measures it on the tester's device.
+- **Applies** only where the device's blob has the output `A79674B4/509` (`research/12` 2.11 lists them; the SB3 has none, so S6 can never run there).
+  Everywhere else it is recorded as skipped with that reason and the question is not asked.
+- **Question and consent:** its own class `offset`, answered only by typing the word `offset`; `--yes` never answers it.
+- **Unlock:** independent of S3-S5 (no module, no power limit), no load needed. Needs root, the paused services of the other stages (the daemon must be
+  stopped: it sends the same frame), and no earlier run that ended in S6 (marker `unfinished-S6` or `failed-S6` locks **only S6**; the stop list
+  works as for the other stages). **Decision of the maintainer, 15.12.2026:** because the SB3 cannot run it, the stage is shipped without an SB3 run; its
+  safety is by construction and by the tests on fakes (`tests/test_kit_offset.py`), and the stop list can block it per SKU.
+- **What it sends:** only TMP `0x24` for sensor 9 (instance 9, payload sensor byte and float32 K), only +2.0 K and then 0, built by the daemon's own
+  function (`adapters/fan.py`), so the test proves the daemon's frame. +2.0 K is inside every blob's range (-3.0 ... +2.5 K) and the kernel's clamp (+-5 K).
+- **Path:** `temp9_offset` of a `surface_thermal` hwmon device when the running kernel has it (kernel#212 on a Go 1; written in millidegrees), else the debug
+  device. Where neither exists the stage is skipped.
+- **Steps:** (1) path ready: debug device writable, sensor 9 in the controller's list (TMP `0x04`); (2) four readings of sensor 9; (3) the restore is pushed
+  to the undo stack and the watchdog **before** the first write; (4) write +2.0 K, settle 12 s, four readings; (5) write 0 (always, also after a refused or
+  failed request, because the state is then unknown; one retry), drop the undo only after 0 was acknowledged; (6) settle, four readings.
+- **Verdict** from the medians: the shift up and the shift back both within 1.2 ... 2.8 K -> `passed`; both within 0.5 K -> `not-passed`, "no effect"
+  (what the static read predicts for Laptop 5, Pro 9, Laptop Go 3; it is evidence too); anything else -> `not-passed`, "no verdict" (the reading drifted).
+  A write of 0 that is not acknowledged twice -> `failed` (the stage locks on the machine and the undo tries again), **except** when the +2.0 K was not
+  acknowledged either and the readings stayed within 0.5 K of the first ones throughout: then the controller does not answer this request at all, nothing was
+  changed, the undo is dropped and the result is `not-passed` with verdict `unanswered` (the evidence for "no handler").
+  **Decision of the maintainer, 16.12.2026:** S6 also runs on devices whose firmware has no handler according to the static read (Laptop 5, Pro 9 Intel,
+  Laptop Go 3): asking is allowed in the kit, a test on purpose; the rule against asking and seeing is about the daemon's and the kernel's operation, which
+  stays unchanged. A tester can run only S6 and S1 again with `--no-load --no-module`.
+  The test value is a whole number of kelvin on purpose: firmware that cuts the value to whole kelvin (Pro 10, Pro 11 Intel, Laptop 6, Laptop 7)
+  applies it exactly.
+- **Evidence it gives:** per device the controller's firmware version (`sam_firmware` in the result, read from the kernel attribute of the serial device,
+  S1), the path, the three medians and the verdict. `check-eval.py` adds a `passed` S6 to the proposed entries of `kit-evidence.toml`; a `has_offset`
+  property for a group needs the passed S6 of a device of that group (plan D15).
 
 ## 7. Safety of the kit itself
 - **One undo stack** (module, dry-run unit, sleep block, services, debug device module), each entry made before its change, run newest first on every
@@ -344,6 +378,8 @@ Section 6.5 records the later change to S5.
   The four S5 writes lowered PL1, PL2 and the window before enabling the copy. The package held 8.92 W at 9 W,
   the register was restored bit-identically, and package power returned to 14.32 W.
   Local evidence: `raw/arbeitsordner/kit-sb3-test/surface-power-check-surface-book-3-20261207-1001-full.md`.
+- **S6 (15.12.2026) [D, tests on fakes only]:** built, 27 tests (frames equal the daemon's, verdicts, restore before the first write and after a kill, locks that stay
+  with S6, consent word, kernel path on a fake sysfs). No device has run it; the first run is on a tester's machine (plan F15).
 - **Pro 8 and Pro 10, firmware-enabled copies [M]:** the earlier PL1-only S5 passed. D13 tracks the requests for
   the new PL2 and window sequence on those devices.
 - **Signing K7 [M]:** one setup and removal cycle using the kit's own key passed on the SB3 (section 8).

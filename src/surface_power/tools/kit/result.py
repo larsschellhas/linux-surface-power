@@ -12,7 +12,8 @@ from . import SCHEMA
 MARKER = "<!-- surface-power-check json -->"
 LIMIT = 65000                  # GitHub takes 65,536 characters in an issue or comment [H]
 STAGES = (("S1", "Snapshot"), ("S2", "Observe under load"), ("S3", "Module, read only"),
-          ("S4", "Module with write permission, no write"), ("S5", "First write (downwards only)"))
+          ("S4", "Module with write permission, no write"), ("S5", "First write (downwards only)"),
+          ("S6", "Sensor offset (sensor 9 shifted and set back)"))
 # passed: all criteria held. failed: something unexpected, the machine locks this stage. not-passed: no verdict possible or no
 # effect, nothing unexpected. skipped: did not run.
 STATUS = ("passed", "failed", "not-passed", "skipped")

@@ -527,6 +527,9 @@ def check_actions(device, blob, new, res: Result, fail) -> None:
     unwatched = sorted(set(skins) - set(probe.d.guard.skin))
     has_slider = SLIDER in probe.d.graph.inputs
     asks = request_start(blob, device.profile.variant, 5, True)
+    # The top of the valid range of the skin sensors the daemon reads (0.1 K in the blob, °C here): what a working sensor can report.
+    maxima = {c.ref: c.max for c in probe.d.loaded.parsed.input_channels if c.ref in skins and c.max > c.min}
+    top = (min(maxima.values()) - 2731) / 10 if maxima else None
     probe.stop()
     if not skins or asks is None:
         res.status = "not checked"
@@ -572,13 +575,27 @@ def check_actions(device, blob, new, res: Result, fail) -> None:
           ("no command up to 62 °C" if at is None else f"the first command only at {at:.1f} °C"))
     s.stop()
 
-    for label, temp, seconds, wanted in (("jump to 58 °C", 58, 30, None), ("jump to 62 °C", 62, 30, "systemctl poweroff"),
-                                         ("all temperatures at 105 °C, above the blob's range", 105, 60, None)):
+    jumps = [("jump to 58 °C", 58, 30, None), ("jump to 62 °C", 62, 30, "systemctl poweroff")]
+    if top is not None:
+        jumps.append((f"all temperatures at {top - 0.5:g} °C, at the top of the blob's range", top - 0.5, 60, None))
+    for label, temp, seconds, wanted in jumps:
         s = new()
         heat(s, 120, 40)
         since = s.t
         heat(s, seconds + 1, temp)
         within(s, since, seconds, label, wanted)
+        s.stop()
+
+    if top is not None:
+        # A reading above the range is a failed read (spec inputs 2): nothing valid is left, so no command can be asked for, the
+        # limits only stay or fall and the emergency starts when the hold ends.
+        s = new()
+        heat(s, 120, 40)
+        since = s.t
+        heat(s, 75, top + 10)
+        judge("above the range", s.d.state == "emergency" and not started(s, since),
+              f"all temperatures at {top + 10:g} °C, above the blob's range: expected the emergency without a command after 75 s, "
+              f"got state {s.d.state}, commands {started(s, since)[:3] or 'none'}")
         s.stop()
 
     s = new()

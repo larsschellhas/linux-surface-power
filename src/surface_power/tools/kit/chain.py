@@ -13,8 +13,9 @@ from . import REPO
 MARKERS = "var/lib/surface-power-check"
 MODULE_STAGES = ("S3", "S4", "S5")             # in chain order: a locked stage locks the ones after it
 EVIDENCE = os.path.join(REPO, "kit-evidence.toml")
+OWN_STAGES = ("S6",)                           # stages outside the module chain: each locks only itself
 NAMES = {"S1": "the snapshot", "S2": "the load test", "S3": "the read-only module test", "S4": "loading with write permission",
-         "S5": "the first write"}
+         "S5": "the first write", "S6": "the sensor offset test"}
 
 
 def _sync_dir(path: str) -> None:
@@ -87,11 +88,19 @@ class Markers:
         for i in ended_in.values():
             stage = MODULE_STAGES[i]
             found.append((i, f"unfinished-{stage}", f"an earlier run did not finish during {NAMES[stage]}"))
-        if not found:
-            return {}
-        first, marker, why = min(found)
-        why = f"{why} ({self.dir}/{marker}); please report it in your model's issue"
-        return {s: why for s in MODULE_STAGES[first:]}
+        locks: dict[str, str] = {}
+        if found:
+            first, marker, why = min(found)
+            why = f"{why} ({self.dir}/{marker}); please report it in your model's issue"
+            locks = {s: why for s in MODULE_STAGES[first:]}
+        for stage in OWN_STAGES:                           # no chain: an unfinished or failed run locks the stage itself
+            for kind, text in (("failed", "ended with an unexpected result on this machine"),
+                               ("unfinished", "was not finished by an earlier run")):
+                path = os.path.join(self.dir, f"{kind}-{stage}")
+                if os.path.exists(path) and (kind == "failed" or self._run_of(path) != self.run):
+                    locks[stage] = (f"{NAMES[stage]} {text} ({path}); please report it in your model's issue")
+                    break
+        return locks
 
 
 class Evidence:

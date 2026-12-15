@@ -408,6 +408,97 @@ class StandInTest(unittest.TestCase):
         self.assertFalse(s.enabled)
         self.assertIn("returned 15", s.status()["error"])
 
+    def fail_five(self, s, start=0):
+        """Five failed samples in a row: the stand-in goes off. Returns the time of the last one."""
+        self.nvml.fail_read = True
+        t = start
+        for t in range(start, start + 10000, 2000):
+            s.step(t, 50.0)
+        return t
+
+    def test_b27_a_failure_that_may_pass_is_tried_again_every_minute(self):
+        s = self.stand_in()
+        t = self.fail_five(s)
+        self.assertFalse(s.enabled)
+        text = self.events(s)
+        self.assertIn("dGPU stand-in off for now", text)
+        self.assertIn("tries again every minute", text)
+        reads = self.nvml.reads
+        for t2 in range(t + 2000, t + 58000, 2000):                     # nothing is tried before the minute is over
+            s.step(t2, 50.0)
+        self.assertFalse(s.enabled)
+        self.assertEqual((self.nvml.reads, self.nvml.sessions), (reads, self.nvml.sessions))
+
+    def test_b27_the_retry_that_fails_again_is_quiet_and_waits_another_minute(self):
+        s = self.stand_in()
+        t = self.fail_five(s)
+        s.drain_events()
+        for k in range(1, 4):
+            s.step(t + 60000 * k, 50.0)                                 # the probe sample fails
+            self.assertFalse(s.enabled, k)
+            self.assertEqual(s.retry_ms, t + 60000 * k + 60000, k)      # the next try is a minute after this one
+        self.assertEqual(self.events(s), "")                            # the one warning of the first failure stands
+
+    def test_b27_the_stand_in_comes_back_when_nvml_answers_again(self):
+        s = self.stand_in()
+        t = self.fail_five(s)
+        s.drain_events()
+        self.nvml.fail_read = False                                     # for example the modules were reloaded
+        s.step(t + 60000, 50.0)
+        self.assertTrue(s.enabled)
+        self.assertIn("notice: dGPU stand-in on again", self.events(s))
+        st = s.status()
+        self.assertEqual((st["acting"], st["error"]), (True, None))
+        s.step(t + 62000, 50.0)
+        self.assertIsNotNone(self.nvml.cap)                             # and it regulates again
+        # A second failure series warns again, as the first one did.
+        self.fail_five(s, t + 70000)
+        self.assertIn("dGPU stand-in off for now", self.events(s))
+        self.assertFalse(s.enabled)
+
+    def test_b27_a_sleeping_gpu_is_left_alone_while_it_probes(self):
+        s = self.stand_in()
+        t = self.fail_five(s)
+        s.drain_events()
+        self.fs.write(RUNTIME, "suspended")
+        reads, sessions = self.nvml.reads, self.nvml.sessions
+        for t2 in range(t + 60000, t + 120000, 2000):
+            s.step(t2, 50.0)
+        self.assertEqual((self.nvml.reads, self.nvml.sessions), (reads, sessions))     # nothing was touched
+        self.assertTrue(s.enabled)                                      # waiting for the GPU to wake: no verdict yet
+        self.fs.write(RUNTIME, "active")
+        self.nvml.fail_read = False
+        s.step(t + 120000, 50.0)
+        self.assertIn("on again", self.events(s))
+
+    def test_b27_a_permanent_failure_is_not_tried_again(self):
+        def factory(pci):
+            raise gpu.NvmlError("libnvidia-ml.so.1 not loadable", permanent=True)
+        s = gpu.ClockCapStandIn(self.fs.root, factory)
+        s.step(0, 50.0)
+        self.assertFalse(s.enabled)
+        self.assertIn("off for this run", self.events(s))
+        s.step(10 * 3600 * 1000, 50.0)
+        self.assertFalse(s.enabled)
+        self.assertIsNone(s.retry_ms)
+
+    def test_b27_nvml_errors_18_and_999_are_named(self):
+        class Lib:
+            def __init__(self, rc):
+                self.rc = rc
+
+            def nvmlInit_v2(self):
+                return self.rc
+
+        for rc, word in ((18, "differ in version"), (999, "unknown NVML error")):
+            nv = gpu.Nvml(PCI)
+            nv.lib = Lib(rc)
+            with self.assertRaises(gpu.NvmlError) as cm:
+                nv._call("nvmlInit_v2")
+            self.assertIn(f"returned {rc}", str(cm.exception))
+            self.assertIn(word, str(cm.exception))
+            self.assertFalse(cm.exception.permanent)
+
     def test_missing_library_switches_it_off_at_once(self):
         def factory(pci):
             raise gpu.NvmlError("libnvidia-ml.so.1 not loadable", permanent=True)

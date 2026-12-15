@@ -102,27 +102,27 @@ Laptop Studio 2, Laptop 7 Snapdragon and Laptop 4 AMD packages, and the engine r
   channel 3 of this interface too and record it with the same `MinPwr` events as `0B7B5350/71` (2.7) [C]. The conclusion holds.
 
 ### 2.5 `A79674B4/509` on the Laptop Go 1, 2 and 3: clients, blobs and EC firmware (27.11.2026)
-Evidence: the SMF clients (sha256 Go 1 `68f6cffd…`, Go 2 `0a7fb974…`, Go 3 `1973365a…`) and the SAM firmware of the same driver
-packages (Go 1 7.100.139, Go 2 6.302.139, Go 3 12.202.139; unpacked with `linux-surface/sam-fwxtract`, read statically). Nothing ran
+Evidence: the SMF clients (sha256 Laptop Go 1 `68f6cffd…`, Laptop Go 2 `0a7fb974…`, Laptop Go 3 `1973365a…`) and the SAM firmware of the same driver
+packages (Laptop Go 1 7.100.139, Laptop Go 2 6.302.139, Laptop Go 3 12.202.139; unpacked with `linux-surface/sam-fwxtract`, read statically). Nothing ran
 on a device.
 - **Clients [C]:** all three build TMP `0x24` as in 2.3 (instance = sensor number, sensor again as first payload byte, flags 0).
-  The byte positions agree with the trip-point request `0x09` of the same Go 1 client.
+  The byte positions agree with the trip-point request `0x09` of the same Laptop Go 1 client.
 - **EC dispatch [C]:** requests are handed out by target category only; every TMP request goes through the product handler first.
   The layers below that queue were not read.
-- **Go 1 and Go 2, `0x24` [C]:** the sensor is payload byte 0; the instance field is not read. Only sensors 9-11 of the virtual type.
+- **Laptop Go 1 and Laptop Go 2, `0x24` [C]:** the sensor is payload byte 0; the instance field is not read. Only sensors 9-11 of the virtual type.
   New constant of the virtual sensor = float from the request + factory constant: not cumulative, 0 = factory value. No range or NaN
-  check. On the Go 1, `VTS = constant + weighted sum of RTS sensors` in °C, so the float is in K. The Go 1 firmware reloads the table
+  check. On the Laptop Go 1, `VTS = constant + weighted sum of RTS sensors` in °C, so the float is in K. The Laptop Go 1 firmware reloads the table
   constants when it initialises or switches the configuration of a virtual sensor, which drops the host's offset.
-  Go 1: the table pointer the handler reads the factory constant from is set for sensor 9 only and is not checked [C]; what a request
+  Laptop Go 1: the table pointer the handler reads the factory constant from is set for sensor 9 only and is not checked [C]; what a request
   for sensor 10 or 11 does there is [H].
-- **Go 3 [C]:** none of its three TMP handlers compares the command with `0x24`: no handler. Its blob only sends 0.
+- **Laptop Go 3 [C]:** none of its three TMP handlers compares the command with `0x24`: no handler. Its blob only sends 0.
 - **Sensors and fan [C]:** all three images have `I_RTS1`-`I_RTS8`, `I_VTS1`-`I_VTS3` and the sensor and fan-speed requests the kernel
-  drivers use. FAN `0x0e` (profile): no handler on Go 1 and Go 2, handled on the Go 3; FAN `0x0b`: not on the Go 1, handled on Go 2
+  drivers use. FAN `0x0e` (profile): no handler on Laptop Go 1 and Laptop Go 2, handled on the Laptop Go 3; FAN `0x0b`: not on the Laptop Go 1, handled on Laptop Go 2
   and 3. This matches the fan outputs of the three blobs.
-- **Blobs [C, engine over all input values]:** 22 of the 41 blobs have channel 509, none another channel. Go 1: -2.0 K (the core's
-  rounding gives -19) with an external display, else 0. Go 2 and Go 3: constant 0. Corpus range of the table sums: -3.0 K (Pro 7+)
+- **Blobs [C, engine over all input values]:** 22 of the 41 blobs have channel 509, none another channel. Laptop Go 1: -2.0 K (the core's
+  rounding gives -19) with an external display, else 0. Laptop Go 2 and Laptop Go 3: constant 0. Corpus range of the table sums: -3.0 K (Pro 7+)
   to +2.5 K (Laptop 6, Laptop 7 Intel, Pro 11 Intel).
-- **Not established:** the effect of our frame on any device. A Go 1 tester measures an effect with instance 0 and none with
+- **Not established:** the effect of our frame on any device. A Laptop Go 1 tester measures an effect with instance 0 and none with
   instance = sensor [M, one tester]; the firmware read here does not explain the second observation. The firmware of other devices:
   section 2.6.
 
@@ -130,7 +130,7 @@ on a device.
 Question: which devices handle TMP `0x24`, and what does the handler do with it? **Evidence:** the `SurfaceSAM_*.bin` capsule of each
 driver package below, unpacked with `linux-surface/sam-fwxtract`, decompiled with Ghidra 12.2; every branch and every missing branch
 checked in the machine code. All ten images are unencrypted, their two slots are byte-identical. Load address 0x80000 (images of
-512 KiB: every sensor name pointer resolves) or 0x10080000 (images of 628 KiB: function pointers hit prologues; as on the Go 3). The
+512 KiB: every sensor name pointer resolves) or 0x10080000 (images of 628 KiB: function pointers hit prologues; as on the Laptop Go 3). The
 sensor tables of the newer images were read from the initialised RAM, rebuilt from the image's own init table (LZ77; each unpacked
 block ends at or up to 5 bytes before the following zeroed range). Static only; nothing ran on a device. Files and `SHA256SUMS`:
 `raw/tools/fw/decomp/ec-tmp24-2026-11-27/`, local only.
@@ -147,14 +147,14 @@ block ends at or up to 5 bytes before the following zeroed range). Static only; 
 | Pro 8 (26.073.32221.0) | 12.100.139 | `f5afc6038d250bb69ae41638099ea5be73de3dfe3bee3cf22966094a51c8c58f` | kind A, sensors 9-11 [C] | 0 |
 | Pro 9 Intel (26.091.15297.0) | 6.603.139 | `90c1a6a8aed312ee07e85efbc24da5a6aa9206ed808528be80b28b66358f7167` | **no handler** [C] | 0 |
 | Pro 10 (26.091.15004.0) | 29.401.139 | `dd7d77814086e807b28dc9116731a0925c417044d49ae50461ff318c09f9e771` | kind C, hardware 1-5, virtual 9-11 [C] | 0 |
-| For comparison (2.5): Go 1 | 7.100.139 | `994a993a48d854b9323eff1dbd1c1f9d5ecb78966bf14af4f1b508288ad2eada` | kind A, sensors 9-11; 10, 11 broken [C pointer, H effect] | 0, −1.9 |
-| Go 2 | 6.302.139 | `e009ea244bcd7b39ad490542e139016379aed4517cae7f098465c41c423ef5f8` | kind A, sensors 9-11 [C] | 0 |
-| Go 3 | 12.202.139 | `b5f6b56815299bd6e41730197f76f48023f4d2551d359578b157f0b10ffe5c84` | no handler [C] | 0 |
+| For comparison (2.5): Laptop Go 1 | 7.100.139 | `994a993a48d854b9323eff1dbd1c1f9d5ecb78966bf14af4f1b508288ad2eada` | kind A, sensors 9-11; 10, 11 broken [C pointer, H effect] | 0, −1.9 |
+| Laptop Go 2 | 6.302.139 | `e009ea244bcd7b39ad490542e139016379aed4517cae7f098465c41c423ef5f8` | kind A, sensors 9-11 [C] | 0 |
+| Laptop Go 3 | 12.202.139 | `b5f6b56815299bd6e41730197f76f48023f4d2551d359578b157f0b10ffe5c84` | no handler [C] | 0 |
 
 **In every handler [C]:** the sensor is payload byte 0; the instance field of the header is not read; the float (payload bytes 1-4) is
 not compared with any limit.
 
-**Kind A, the offset changes the constant of a virtual sensor** (Pro 7+, Laptop 4 Intel, Pro 8; as Go 1 and 2) [C]:
+**Kind A, the offset changes the constant of a virtual sensor** (Pro 7+, Laptop 4 Intel, Pro 8; as Laptop Go 1 and 2) [C]:
 - The first of the TMP handlers takes the command. Only sensors of the virtual type.
 - New constant = float of the request (one `vadd.f32`) + factory constant, so not cumulative. The virtual sensor is computed as
   `10 x constant + sum of w x (T - 2731) + 2731` in 0.1 K (plus optional fan terms), so the float is in K.
@@ -171,7 +171,7 @@ not compared with any limit.
   (platform profile, which the Linux kernel sends) is not among the callers of these loads [C for direct calls; calls through
   pointers were not traced].
 
-**Kind B, no handler** (Laptop 5, Pro 9; as Go 3) [C]:
+**Kind B, no handler** (Laptop 5, Pro 9; as Laptop Go 3) [C]:
 - The three TMP handlers are the same 762 instructions in both images apart from addresses. They have no jump table and no
   comparison or range check on the command number that covers `0x24`; the only range checks are on payload values.
 - Second, independent sign: the temperature reads (TMP `0x01`, `0x1d`) return the stored values with no offset term, where kind C
@@ -201,12 +201,12 @@ decompile for the Pro 9, Pro 10, Pro 11 Intel, Laptop 5 and Laptop 6, checked on
 the Pro 9 and Laptop 5 (no compare, jump table, code gap or forwarding of the command id in the three TMP handlers); kind C on the other
 three (handler and its helpers identical apart from one log line number; sensor from the payload; rounding toward zero before x 10; no
 range check; hardware sensors 1-5 and virtual 9-11; the offset is part of the readings and of the values `I_RTSx` and the virtual
-sensors take over). The RAM tables were unpacked with this section's `iardata.py` and match the pointers in the own decompile. The Go 3
-result of 2.5 was repeated on the whole image. Kind A rows other than Go 1 and 2 were not re-checked.
+sensors take over). The RAM tables were unpacked with this section's `iardata.py` and match the pointers in the own decompile. The Laptop Go 3
+result of 2.5 was repeated on the whole image. Kind A rows other than Laptop Go 1 and 2 were not re-checked.
 
 **Not read:** Surface Book 3 (the package is not stored locally; its two blobs do not have channel 509), Pro 10 5G and every other
 package. **For all rows:** the finding holds for the firmware version of the package; a device may run another one [H]. The layers
-below the TMP message queue were not read [H]. We have measured no effect on a device ourselves. A tester measured it on a Go 1 (SAM
+below the TMP message queue were not read [H]. We have measured no effect on a device ourselves. A tester measured it on a Laptop Go 1 (SAM
 `7.100.139`): an offset on sensor 9, sent with instance 9, moves the sensor's reading on the next 5 s EC tick and the fan follows
 [M, tester, kernel#198 comment and kernel#212, 30.11.2026].
 
@@ -214,17 +214,17 @@ below the TMP message queue were not read [H]. We have measured no effect on a d
 
 | Finding on sensor 9 | Devices |
 |---|---|
-| handled, 0 = factory value [C, static] | Go 1, Go 2, Pro 7+, Pro 8, Laptop 4 Intel; with whole-kelvin steps: Pro 10, Pro 11 Intel, Laptop 6, Laptop 7 Intel, Laptop 7 5G Intel |
-| no handler, so no attribute | Go 3, Laptop 5, Pro 9 Intel |
+| handled, 0 = factory value [C, static] | Laptop Go 1, Laptop Go 2, Pro 7+, Pro 8, Laptop 4 Intel; with whole-kelvin steps: Pro 10, Pro 11 Intel, Laptop 6, Laptop 7 Intel, Laptop 7 5G Intel |
+| no handler, so no attribute | Laptop Go 3, Laptop 5, Pro 9 Intel |
 | not read | Surface Book 3 and all others |
 
-- **Only the Go 1 has a reading from a device** that shows the effect, with the SAM version of the package (above). Every other
+- **Only the Laptop Go 1 has a reading from a device** that shows the effect, with the SAM version of the package (above). Every other
   device is not proven completely in the sense of the project rule (`CLAUDE.md`, "Kernel changes"). On kinds A and C `temp9_input`
   should move with the offset, so one read before and after a write would show it.
-- **Who would use it:** devices whose blob writes something other than 0: Go 1, Pro 7+, Laptop 4 Intel, Laptop 6, Laptop 7 Intel and
-  5G, Pro 11 Intel (Laptop 5 too, but its firmware has no handler). Pro 8, Pro 10 and Go 2 only ever write 0.
+- **Who would use it:** devices whose blob writes something other than 0: Laptop Go 1, Pro 7+, Laptop 4 Intel, Laptop 6, Laptop 7 Intel and
+  5G, Pro 11 Intel (Laptop 5 too, but its firmware has no handler). Pro 8, Pro 10 and Laptop Go 2 only ever write 0.
 - **Registry** (`v7.3-surface-devel` at `96cd24ea`) [C]: a property per sensor group cannot separate `sp9_dptf`, which serves the
-  Pro 9 (`MSHW0343`, no handler), Pro 10 (`MSHW0510`) and Pro 11 (`MSHW0583`), or `slg1` (Go 1, 2 and 3); the group must be split.
+  Pro 9 (`MSHW0343`, no handler), Pro 10 (`MSHW0510`) and Pro 11 (`MSHW0583`), or `slg1` (Laptop Go 1, 2 and 3); the group must be split.
   `sl3_dptf` serves the Laptop 4 Intel (`MSHW0250`) and AMD models (`MSHW0110`, firmware not read). `sp7_dptf` (Pro 7+) and `sp8`
   serve one ID each. A TMP sensor node exists for the Pro 9/10/11 group, Laptop 5 and Laptop 6; it is missing for the Go models,
   Pro 7+, Pro 8, Laptop 4 and Laptop 7 (`plan.md` D9-D11). Which registry entry the Laptop 7 5G Intel uses is [H].
@@ -444,9 +444,42 @@ Checked on Microsoft's Download Center and update-history pages (all devices) an
   12.400.139, Pro 10 5G 41.500.139, Laptop Ultra 6.68.137; they are neither in the catalogue nor in an MSI on Microsoft's pages.
   The TMP `0x24` handler analysis (2.6) is therefore not repeated for them; Laptop 5 and Laptop Go 3 had no handler in the images we have.
 
+### 2.11 Channel 509 in every blob, and which devices have no SAM at all (15.12.2026) [C engine sweep, C public dumps, H as marked]
+
+Question of the maintainer: is it true that the blobs of the Pro 8, Pro 10, Laptop Go 2 and 3, Laptop 5, Pro 9 and Go 4 only ever
+write 0 to sensor 9? **Method:** for each of the 22 distinct blobs with channel 509 (all devices of the corpus; 21 files because
+the Pro 10 5G shares the build), the inputs that feed the channel were traced back to the device inputs (two or three per blob:
+posture or lid, adapter rating, slider), and the engine was run over every combination of 37 values each (invalid, 0 ... 1e9,
+including the thresholds of the lookups; 37 to 50 653 combinations per blob). The value of 509 is in 0.1 K.
+
+| Blob | Values of 509 over all inputs |
+|---|---|
+| Pro 8 (both), Pro 9 Intel, Pro 10, Pro 10 5G, Laptop Go 2, Laptop Go 3, Go 4 | 0 only |
+| Laptop 4 Intel (13", 15"), Laptop 5 (13", 15") | 0 and +1.0 K |
+| Laptop 6, Laptop 7 Intel, Laptop 7 5G, Pro 11 Intel | 0, +1.0, +1.5, +2.5 K |
+| Pro 7+ | 0, -1.0, -2.0, -3.0 K |
+| Laptop Go 1 | 0, -2.0 K |
+
+**Confirmed:** the three groups the maintainer asked about hold. The Pro 8, Pro 9, Pro 10 (and 5G), Laptop Go 2, Laptop Go 3 and Go 4
+blobs never write anything but 0. The Laptop 5 blob writes +1.0 K, which does nothing on its firmware (no handler, 2.6) and the
+Laptop Go 3 and Pro 9 have no handler either, so on those three nothing arrives under Windows either. **What this does not show:**
+that the EC state is 0 on a given device. Windows (or an older Linux session with a daemon that sent something) may have left an
+offset; the kernel's reset at probe (kernel#212) and the daemon's neutral frame are what bring it back to 0 [H].
+
+**Naming:** in the firmware tables of 2.5 and 2.6, "Go 1/2/3" are the Surface **Laptop** Go models (SAM images, registry groups
+`slg1` ...). The Surface Go 3 and Go 4 are other devices (ACPI EC, below).
+
+**Surface Go 3 and Go 4 have no SAM controller in the public dumps** (`acpidumps` `surface_go_3`, `surface_go_4`): the ACPI device
+`MSHW0084` (the SAM controller the kernel's `surface_aggregator` binds to) occurs in no table, while it does in `surface_laptop_go_2`,
+`surface_laptop_go_3` and `surface_pro_8` [C, this firmware; H for a tester's]. Their client talks to the EC through ACPI methods
+(2.8; 2.3: "on EC (ACPI) platforms the same value goes to an ACPI method"). Consequences, not yet followed up (plan I3): the device
+pages of both devices name the SSAM debug device as the path of channel 509 and hwmon `surface_thermal` as the source of their
+temperatures. Neither can exist without a SAM controller. For the Go 4 the blob only writes 0 on 509 (table above), so nothing is lost
+on the output; the temperature inputs are the open question.
+
 ## 3. Other devices
 `scripts/device-docs.py` shows, per device page, which of the four channels the blob has:
-- `CF2F6076/61` and `0B7B5350/70`: most Intel devices of 2020-2024 (Pro 7+, 8, 9, 10, Laptop 4 Intel/AMD, 5, 6, Go 1-3, Go 3/4,
+- `CF2F6076/61` and `0B7B5350/70`: most Intel devices of 2020-2024 (Pro 7+, 8, 9, 10, Laptop 4 Intel/AMD, 5, 6, Laptop Go 1-3, Surface Go 3/4,
   Studio 1/2); time window values are always from {1000, 8000, 28000, 30000}.
 - `A79674B4/509` (table sums; corrected 27.11.2026): Pro 7+ (0 to -30), Laptop Go 1 (-20, 0), Laptop 4 Intel (0, 10), Laptop 5 (0, 10),
   Laptop 6, Laptop 7 Intel and Pro 11 Intel (0, 10, 15, 25), the others constant 0. Generic: every device with the SAM thermal sensors gets the same request;
@@ -480,6 +513,6 @@ stated. No other power tool (thermald, tuned, TLP) may run. AC power, battery ab
 - Whether the register's time unit is 1/1024 s on the Pro 10 (default MSR `0x606` bits 19:16 = 10) [H]; Linux rounds with the real unit.
 - Whether TMP `0x1b` really is the EC's de-assert-PROCHOT command and what the EC does with it on battery [H]; also whether the core delivers the value on change only or with every batch (Linux sends once per episode).
 - The effect of `TMP 0x24` on a device. In the firmware of the driver packages, offset 0.0 for sensor 9 equals the power-on state
-  wherever a handler exists, the Pro 10 included [C, static, sections 2.5 and 2.6]; the Go 3, Laptop 5 and Pro 9 firmware has none.
+  wherever a handler exists, the Pro 10 included [C, static, sections 2.5 and 2.6]; the Laptop Go 3, Laptop 5 and Pro 9 firmware has none.
 - The Pro 10 battery driver binary was not available; the Pro 9 and Laptop 7 ones do not register channel 70.
 - Provenance of the decompiles: `raw/tools/fw/decomp/p10c/` (Ghidra 12.2, `DecompEach.java`), local only.

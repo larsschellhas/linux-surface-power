@@ -130,6 +130,8 @@ Known traps (rules from earlier mistakes; the facts behind them are in `docs/kno
 - Hardware tests on the SB3 follow `docs/knowledge/sb3-test-practice.md` (services stopped and masked, CPU state recorded, valid
   suspend cycles, every result saved to a file).
 - PL3 only with `pl3 = true`, and only after proof in the driver of this device (DV-9).
+- "Go 3" and "Go 4" are the Surface Go tablets (ACPI EC), "Laptop Go 1/2/3" the SAM laptops: always write the full name
+  (`docs/knowledge/device-names.md`).
 - A finding on one device does not apply to others, not even with the same client build: platform type, blob and firmware values
   differ.
 - For ACPI questions use the public dumps of the linux-surface/acpidumps repository (local clone

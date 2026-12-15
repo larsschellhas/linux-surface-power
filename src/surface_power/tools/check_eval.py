@@ -312,7 +312,7 @@ def evidence_entries(data: dict, issue: int | None, platform: str | None) -> lis
     model = clean(get(data, "machine", "product", default="?"), 80)
     done = {(p.get("stage"), p.get("sku"), p.get("issue")) for p in chain.Evidence().passed}
     out = []
-    for sid in ("S1", "S2", "S3", "S4", "S5"):
+    for sid in ("S1", "S2", "S3", "S4", "S5", "S6"):
         if get(data, "stages", sid, "status") == "passed" and (sid, sku, issue) not in done:
             out += ["[[passed]]", f"stage = {json.dumps(sid)}", f"sku = {json.dumps(sku)}", f"model = {json.dumps(model)}",
                     f"platform = {json.dumps(platform or '?')}"] + ([f"issue = {issue}"] if issue else []) + [""]

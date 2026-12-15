@@ -41,6 +41,14 @@ RELOOKUP_MS = 5000
 # Errors: permanent at once for these NVML codes, otherwise after MAX_FAILURES in a row (spec 6).
 NVML_NOT_SUPPORTED, NVML_NO_PERMISSION = 3, 4
 MAX_FAILURES = 5
+# After a failure that may pass (not the permanent ones above) the stand-in tries once a minute whether NVML works again (spec 6).
+RETRY_MS = 60000
+# What the two NVML errors seen on the SB3 mean (B27): the NVML header names 18 `LIB_RM_VERSION_MISMATCH`, 999 `UNKNOWN`.
+NVML_HINTS = {
+    18: "library and kernel module differ in version, for example after a driver update without a reboot: reload the NVIDIA "
+        "modules or reboot",
+    999: "unknown NVML error; seen after a hibernation that failed to save its image, cleared by a reboot [M, 01.12.2026]",
+}
 NO_EFFECT_W, NO_EFFECT_MS = 5.0, 30000      # spec 7
 
 
@@ -129,7 +137,8 @@ class Nvml:
     def _call(self, name: str, *args) -> None:
         rc = getattr(self.lib, name)(*args)
         if rc != 0:
-            raise NvmlError(f"{name} returned {rc}", rc)
+            hint = NVML_HINTS.get(rc)
+            raise NvmlError(f"{name} returned {rc}" + (f" ({hint})" if hint else ""), rc)
 
     def __enter__(self) -> "Nvml":
         try:
@@ -382,6 +391,9 @@ class ClockCapStandIn:
         self.announced = False
         self.over_since: int | None = None
         self.warned_no_effect = False
+        self.retry_ms: int | None = None      # when to try again after a failure that may pass (None: not before a restart)
+        self.probing = False                  # enabled again to find out whether NVML works; the first failure ends it quietly
+        self.off_reported = False             # the "off" warning was given once for this run, not again at every retry
 
     @property
     def factory(self):
@@ -448,9 +460,10 @@ class ClockCapStandIn:
             self.helper_state = getattr(e, "short", str(e))
             self._disable(str(e))
 
-    def _disable(self, text: str) -> None:
+    def _disable(self, text: str, now_ms: int | None = None, permanent: bool = True) -> None:
+        """Give up. After a failure that may pass (`permanent` False) the stand-in tries again every RETRY_MS (spec 6)."""
         # With a helper, the reason to give up may lie in the reading: try once to take the cap back.
-        if self.setter is not None and not self.dry_run and self.cap is not None:
+        if self.setter is not None and not self.dry_run and self.cap is not None and not self.probing:
             try:
                 self._apply(None)
                 self.cap = None
@@ -460,14 +473,33 @@ class ClockCapStandIn:
         self.error = text
         self.gate.close()
         self.gate.target_w = None
+        self.retry_ms = None if permanent or now_ms is None else now_ms + RETRY_MS
+        quiet = self.probing or self.off_reported
+        self.probing = False
+        if quiet:
+            return                            # a retry that failed again: the first warning stands
+        self.off_reported = True
         state = (f"a clock cap of {self.cap} MHz may still be set" if self.cap is not None else
                  "the dGPU limit does not reach the GPU, which runs at its driver's limit")
-        self.events.append(("warning", f"dGPU stand-in off for this run: {text}; {state}"))
+        when = "for now" if self.retry_ms is not None else "for this run"
+        again = "; it tries again every minute" if self.retry_ms is not None else ""
+        self.events.append(("warning", f"dGPU stand-in off {when}: {text}; {state}{again}"))
+
+    def _retry(self, now_ms: int) -> None:
+        """Switch on again to find out whether NVML works now. The gate samples as usual, so a GPU that sleeps is left alone and
+        nothing is tried until it is awake. The first failed sample switches it off again, quietly."""
+        self.enabled, self.probing, self.retry_ms = True, True, None
+        self.gate.failures = 0
+        self.gate.error = None
+        self.seen_error = self.gate.error_seq
+        self.gate.next_ms = now_ms
 
     def step(self, now_ms: int, target_w: float | None) -> None:
         """Called every daemon cycle with the blob's dGPU limit in W (None: invalid -> release)."""
         if not self.enabled:
-            return
+            if self.retry_ms is None or now_ms < self.retry_ms or target_w is None:
+                return
+            self._retry(now_ms)
         self.target = target_w
         if target_w is None:
             self.release()
@@ -483,12 +515,18 @@ class ClockCapStandIn:
             self.over_since = None
         if self.gate.error_seq != self.seen_error:
             self.seen_error = self.gate.error_seq
-            if self.gate.error is not None and (self.gate.error.permanent or self.gate.failures >= MAX_FAILURES):
-                self._disable(str(self.gate.error))
+            err = self.gate.error
+            if err is not None and (err.permanent or self.probing or self.gate.failures >= MAX_FAILURES):
+                self._disable(str(err), now_ms, permanent=err.permanent)
             return
         if self.gate.seq == self.seen_seq or self.gate.sample is None:
             return
         self.seen_seq = self.gate.seq
+        if self.probing:
+            self.probing = False
+            self.error = None
+            self.off_reported = False
+            self.events.append(("notice", "dGPU stand-in on again: NVML answers"))
         s = self.last = self.gate.sample
         current = self.would_cap if self.dry_run else self.cap
         new = None if target_w >= s.default_limit_w else next_cap(

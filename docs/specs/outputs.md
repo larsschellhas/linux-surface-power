@@ -1,6 +1,6 @@
 # Spec: output adapters
 
-Version 0.8, 13.12.2026 (0.8: Laptop Studio outputs 201, 202, 205, 208 read from the drivers' channel tables, 6.1; 0.7: section 10, the category "Windows telemetry only" and `0B7B5350/71`; 0.6: write conditions and PL3/PL4 guards clarified; 0.5: current MMIO selection and enable rules, historic measurements moved to the archive; 0.4: section 6, the stand-in raises its cap in proportion to the error, plan B22; section 7, the thermal actions after the device test, plan B23; 0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
+Version 0.9, 15.12.2026 (0.9: 6, failures: errors that may pass are tried again every minute, B27; 0.8: Laptop Studio outputs 201, 202, 205, 208 read from the drivers' channel tables, 6.1; 0.7: section 10, the category "Windows telemetry only" and `0B7B5350/71`; 0.6: write conditions and PL3/PL4 guards clarified; 0.5: current MMIO selection and enable rules, historic measurements moved to the archive; 0.4: section 6, the stand-in raises its cap in proportion to the error, plan B22; section 7, the thermal actions after the device test, plan B23; 0.3: in an emergency limits, frequency caps and the dGPU cap are only lowered, `supervisor.md` 4.2; 0.2: section 6, the dGPU stand-in samples through the idle gate and reports when it cannot act). Implements FR-O1 – FR-O7, NFR-2, FR-S7. Tests: AC-I4, AC-O1, AC-O2, AC-S7. Markers as in `blob-format.md`.
 
 ## 1. Single write path (NFR-2)
 All limit writes go through one function, `OutputStage.apply(values)`, where `values` maps a channel to its rounded engine value (`engine.md` 6). For each channel it does:
@@ -153,8 +153,14 @@ while on the Surface PSU and in the slider states the SB3 blob asks for at most 
   - If one is missing, only the stand-in is switched off, with a warning. The other limits are still controlled.
   - Example: the SB3 without the base sensor nodes, as with current kernels.
 - **Dry-run:** computes the cap it would set, sets nothing, and samples through the same gate.
-- **Failures:** no library, no permission and an unsupported call switch the stand-in off for the rest of the run at once; other NVML
-  errors after 5 in a row. It is logged once with its reason; the status (`dgpu.acting`, `dgpu.reason`) and the output's target text say
+- **Failures:** no library, no permission and an unsupported call switch the stand-in off for the rest of the run at once; so do five
+  failed attempts to set or remove a cap. Other NVML errors in sampling, five in a row, switch it off for now (B27, 15.12.2026): after a
+  minute it samples once more through the idle gate, so a sleeping GPU is not touched; the first good sample switches it on again
+  ("dGPU stand-in on again" in the journal), a failed one switches it off again without a new warning, and the next try follows a minute
+  later. The warning is given once per episode and names the cause where it is known: error 18 (`LIB_RM_VERSION_MISMATCH`) says that
+  library and kernel module differ in version (a driver update without a reboot), 999 (`UNKNOWN`) is named as such; reloading the
+  NVIDIA modules or a reboot is what clears them (a module reload is not tested here [H]). The retry does not change what a failure
+  of the clock helper does. The reason is logged once; the status (`dgpu.acting`, `dgpu.reason`) and the output's target text say
   so. A cap without effect (power above target + 5 W for 30 s) is warned about once (`dgpu-standin-service.md` 7). The daemon
   does not set the cap itself: it sends it to the clock helper `surface-gpu-clockd` (`dgpu-standin-service.md` 5).
 
@@ -320,6 +326,8 @@ In the Pro 10 blob it is constantly 0; other blobs use -3.0 to +2.5 K. Effect on
 | Go 3, Laptop 5, Pro 9 Intel | **no handler**: the request does nothing | – |
 
 All blobs of the corpus use channel 509 only, so the daemon's frames name sensor 9. The truncation and the missing handlers affect Windows' own request in the same way. A Go 1 tester reports no effect with instance = sensor and an effect with instance 0 [M, one tester]; the firmware does not explain the first. The daemon keeps the Windows frame. A device may run another firmware version than its package [H]; the SB3 package was not read (its blobs have no channel 509); the effect of our frame is measured on none.
+
+**Evidence per device and the kernel path (15.12.2026):** the values every blob can write to channel 509 are in `research/12` 2.11 (engine sweep); the tester kit measures the effect on a device (stage S6, `tester-kit.md` 6.6, plan F15); kernel#212 (`temp9_offset`, sensor 9 only, `has_offset` per group, plan D10 and D15) is the clean path the daemon is to use where the kernel has it.
 
 **Open (`plan.md` B17):** the send table holds channels 501-512. Only 509 occurs in the corpus; on the firmware above another channel can break a sensor constant or move hardware sensors, so the adapter is to send 509 only. Not implemented.
 

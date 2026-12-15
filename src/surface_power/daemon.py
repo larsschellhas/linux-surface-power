@@ -195,7 +195,9 @@ class Daemon:
         # The emergency rules and the backstop watch every skin sensor the blob reads, also one that only reaches the thermal
         # actions.
         self.skin_refs = sorted({r for r in self.graph.inputs if inp.is_skin_channel(r)} | set(self.process_temps))
-        self.reader = inp.InputReader(set(self.graph.inputs) | {self.cpu_ref}, sources)
+        # The blob's validity range of every input line: a reading outside it is a failed read (FR-I2, spec inputs 2).
+        ranges = {c.ref: (c.min, c.max) for c in self.loaded.parsed.input_channels}
+        self.reader = inp.InputReader(set(self.graph.inputs) | {self.cpu_ref}, sources, ranges)
         self.slider = next(s for s in sources if isinstance(s, inp.SliderState))
 
         # Outputs. PL path first (spec kernel-mmio-daemon 2): once at start, before the snapshot.

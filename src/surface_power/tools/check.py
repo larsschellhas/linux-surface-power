@@ -27,8 +27,8 @@ from ..adapters import inputs as inp
 from ..adapters import msr
 from ..loader.model import ChannelRef
 from . import kernelcheck, report, sensorprobe
-from .kit import (KIT_VERSION, PLATFORM, chain, consent, evidence_ec, load, module, result, sh, signing, signing_setup, system,
-                  term, undo, watch, write)
+from .kit import (KIT_VERSION, PLATFORM, chain, consent, evidence_ec, load, module, offset, result, sh, signing, signing_setup,
+                  system, term, undo, watch, write)
 
 REPO_SLUG = "larsschellhas/linux-surface-power"
 WORK = "/run/surface-power-check"
@@ -81,6 +81,7 @@ class Check:
         self.skin_refs: list = []
         self.probe_sensors: list[int] = []
         self.probe_fan = False
+        self.offset_blob = False                       # the blob has the sensor offset output (channel 509): S6 applies
         self.transport = inp.CdevTransport(os.path.join(root, "dev/surface/aggregator"))
 
     # --- talking ---
@@ -247,6 +248,7 @@ class Check:
             agreed["load"] = self.consent.ask("load", notes)
             if not agreed["load"]:
                 self.result.stage("S2", "skipped", "the tester said no.")
+        self.ask_offset(agreed)
         why, unlock = self.module_reason()
         if no_module:
             why, unlock = "switched off with --no-module", None
@@ -285,6 +287,55 @@ class Check:
             if not agreed["write"]:
                 self.result.stage("S5", "skipped", "the tester said no.")
         return agreed
+
+    def offset_path(self):
+        """The way S6 would take (the kernel's temp9_offset first, then the debug device), or None."""
+        kernel = offset.kernel_path(self.root)
+        if kernel:
+            return offset.KernelOffsetPath(*kernel)
+        if not self.transport.available():
+            return None
+        return offset.DebugPath(self.transport, os.path.join(chain.REPO, "src"), self.transport.path)
+
+    def offset_reason(self) -> str | None:
+        """Why S6 cannot run on this machine, or None."""
+        _, parsed = system.blob(self.root)
+        self.offset_blob = parsed is not None and any(c.ref == offset.CHANNEL for c in parsed.output_channels)
+        if not self.offset_blob:
+            return "the blob of this device has no sensor offset output (channel 509)"
+        if os.geteuid() != 0 and self.root == "/":
+            return "it needs root"
+        if self.stage_lock("S6"):
+            return self.stage_lock("S6")
+        return None
+
+    def ask_offset(self, agreed: dict[str, bool]) -> None:
+        """The question of S6 (spec tester-kit.md 6.6): shown only where the blob has the output and the machine can run it."""
+        agreed["offset"] = False
+        why = self.offset_reason()
+        if why:
+            self.result.stage("S6", "skipped", why[:1].upper() + why[1:] + ".")
+            return
+        agreed["offset"] = self.consent.ask("offset", [
+            self.known("S6"),
+            "The blob of your device moves the reading of temperature sensor 9 by a small offset, and nobody has measured on "
+            "your model whether the controller does that. The check shifts it by +2.0 kelvin, reads it for about 20 seconds, "
+            "sets the offset back to 0 and reads again. Nothing else is written.",
+            "The way is the kernel's temp9_offset where your kernel has it, otherwise the debug device. Setting 0 is the "
+            "controller's default and what Windows sends; a killed check sets it back through its watchdog."])
+        if not agreed["offset"]:
+            self.result.stage("S6", "skipped", "the tester said no.")
+
+    def offset_stage(self) -> None:
+        self.term.heading("S6  Sensor offset")
+        if not self.writers_quiet:
+            self._skip("S6", "programs that write limits or the offset are still running.")
+            return
+        path = self.offset_path()
+        if path is None:
+            self._skip("S6", "the way to the controller is gone.")
+            return
+        self._stage("S6", lambda: offset.test(path, self.undo, say=self.say))
 
     def show_stage(self, sid: str) -> None:
         s = self.result.stages[sid]
@@ -336,6 +387,7 @@ class Check:
         data["limits"] = system.limits(self.root, self.platform)
         data["blob"], parsed = system.blob(self.root)
         data["sam_devices"] = system.sam_devices(self.root)
+        data["sam_firmware"] = system.sam_firmware(self.root)
         data["kernel_nodes"] = evidence_ec.kernel_nodes(self.root, data["sam_devices"])
         data["ec_requests"] = asked.records
         data["sensors"] = system.sensors(self.root)
@@ -560,7 +612,7 @@ class Check:
         self.msr_module()                      # before the watch's first sample
         self.watch.start()
         self.snapshot()
-        changes = agreed["load"] or agreed["module"]
+        changes = agreed["load"] or agreed["module"] or agreed.get("offset", False)
         if changes:
             ok, text = self.undo.start_watchdog(os.getpid())
             if not ok:
@@ -573,6 +625,8 @@ class Check:
             self.short_dry_run()
         if agreed["module"]:
             self.module_stages(agreed["write"])
+        if agreed.get("offset"):
+            self.offset_stage()
 
     def close(self) -> None:
         """Undo, stop watching, and forget the markers of a run that left nothing behind. Safe to call twice."""

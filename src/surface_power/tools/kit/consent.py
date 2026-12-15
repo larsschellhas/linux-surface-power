@@ -50,22 +50,27 @@ DISCLOSED = {"run": "Your system", "machine": "Your device", "system": "Your sys
              "sensors": "Power and heat", "ec_attributes": "Power and heat", "sensor_probe": "Power and heat",
              "load": "Power and heat", "write": "Power and heat", "daemon": "Power settings", "blob": "Power settings",
              "dry_run": "Device state", "kernel_messages": "Logs", "module": "Logs", "stages": "Test results",
-             "tester_note": "Test results", "ec_requests": "Power and heat", "kernel_nodes": "Power and heat"}
+             "tester_note": "Test results", "ec_requests": "Power and heat", "kernel_nodes": "Power and heat",
+             "sam_firmware": "Power and heat", "offset": "Power and heat"}
 
 ACCEPT = "i accept"
 WRITE_WORD = "write"
+OFFSET_WORD = "offset"
 
-CLASSES = ("read", "load", "module", "write")
-TITLES = {"read": "Collect data", "load": "Load test", "module": "Kernel module tests", "write": "First write test"}
+CLASSES = ("read", "load", "module", "write", "offset")
+TITLES = {"read": "Collect data", "load": "Load test", "module": "Kernel module tests", "write": "First write test",
+          "offset": "Sensor offset test"}
 QUESTIONS = {
     "read": "May the check collect this? (about 1 minute; 3 without the load test)",
     "load": "Run the load test (about 5 minutes; the machine gets warm, the fan may get loud)?",
     "module": "Run the kernel module tests (loads a module that is not part of your kernel)?",
     "write": "Run the first write test (lowers the MMIO power limits and the time window of the long limit for a few minutes)?",
+    "offset": "Run the sensor offset test (shifts the reading of temperature sensor 9 by 2 kelvin for about a minute, then sets it back)?",
 }
 # the short line the tester answers in; the full question stands above it
 PROMPTS = {"read": "Collect data", "load": "Run the load test", "module": "Run the kernel module tests",
-           "write": f"First write test: type \"{WRITE_WORD}\", or press Enter to skip"}
+           "write": f"First write test: type \"{WRITE_WORD}\", or press Enter to skip",
+           "offset": f"Sensor offset test: type \"{OFFSET_WORD}\", or press Enter to skip"}
 
 
 class Consent:
@@ -106,8 +111,9 @@ class Consent:
         if self.assume_yes and kind in ("read", "load"):
             self.term.text("yes (--yes)", 2)
             answer = True
-        elif kind == "write":
-            answer = self.ask_line(f"  > {PROMPTS[kind]}: ").strip().strip('"').lower() == WRITE_WORD
+        elif kind in ("write", "offset"):
+            word = WRITE_WORD if kind == "write" else OFFSET_WORD
+            answer = self.ask_line(f"  > {PROMPTS[kind]}: ").strip().strip('"').lower() == word
         else:
             answer = self.ask_line(f"  > {PROMPTS[kind]} [y/N]: ").strip().lower() in ("y", "yes", "j", "ja")
         self.given[kind] = answer

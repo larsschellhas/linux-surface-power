@@ -202,6 +202,15 @@ def sam_devices(root: str) -> dict:
     return out
 
 
+def sam_firmware(root: str) -> str | None:
+    """The controller's firmware version (`a.b.c`, kernel attribute of the serial device; research/12 2.6 lists the images by it)."""
+    for f in sorted(glob.glob(os.path.join(root, "sys/bus/serial/devices/*/sam/firmware_version"))):
+        v = read("/", f)
+        if v and re.fullmatch(r"\d+\.\d+\.\d+", v):
+            return v
+    return None
+
+
 def sensors(root: str) -> list[dict]:
     out = []
     for d in sorted(glob.glob(os.path.join(root, "sys/class/hwmon/hwmon*"))):

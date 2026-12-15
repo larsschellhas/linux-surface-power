@@ -62,7 +62,7 @@ class FullChain(KitRun):
     def test_every_stage_passes_and_everything_is_undone(self):
         c, _, interrupted = self.go()
         self.assertFalse(interrupted)
-        self.assertEqual(self.statuses(c), {s: "passed" for s in ("S1", "S2", "S3", "S4", "S5")}, c.out.getvalue())
+        self.assertEqual(self.statuses(c), {**{s: "passed" for s in ("S1", "S2", "S3", "S4", "S5")}, "S6": "skipped"}, c.out.getvalue())
         self.assert_everything_undone(c)
         self.assertEqual(self.m.reg(), FIRMWARE_OFF)
         self.assertEqual(c.markers.locks(), {})
@@ -184,7 +184,7 @@ class Consent(KitRun):
         self.assertIsNone(c.ask_everything())
         c = self.check_object({"I accept": "I accept"}, assume_yes=True)
         agreed = c.ask_everything()
-        self.assertEqual(agreed, {"read": True, "load": True, "module": False, "write": False})
+        self.assertEqual(agreed, {"read": True, "load": True, "module": False, "write": False, "offset": False})
 
     def test_writing_needs_the_word(self):
         c, agreed, _ = self.go({**YES, "write test": "y"})
@@ -214,7 +214,7 @@ class Chain(KitRun):
     def test_a_register_not_restored_fails_locks_and_ends_the_chain(self):
         self.m.unload_leaves = FIRMWARE_OFF | 1 << 15
         c, _, _ = self.go()
-        self.assertEqual(self.statuses(c), {"S1": "passed", "S2": "passed", "S3": "failed", "S4": "skipped", "S5": "skipped"})
+        self.assertEqual(self.statuses(c), {"S1": "passed", "S2": "passed", "S3": "failed", "S4": "skipped", "S5": "skipped", "S6": "skipped"})
         self.assertIn("Something unexpected happened", c.result.next_steps())
         self.m.unload_leaves = None
         self.m.set_reg(FIRMWARE_OFF)
