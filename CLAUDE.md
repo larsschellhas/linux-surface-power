@@ -13,6 +13,9 @@ Learned from the reviews of linux-surface/kernel#190, #195 and linux-surface/lin
   `raw/arbeitsordner/` (the working folder: measurements, SMF blobs in `smf-blob/`, drafts, `STAND-UND-PLAN.md`). Never commit it.
   Files there are mostly German working notes.
 - Conversation with the maintainer is in German; everything that goes to GitHub, mailing lists or into this repository is English.
+- The maintainer works alone. In everything written in his name (issue and PR comments, mailing-list posts, commit messages, texts for testers)
+  use "I" and "my" ("my repository", "I would like to"), not "we" or "our", unless the sentence really includes another person
+  ("the tester and I"). Say "the tester kit in linux-surface-power", not "our repository".
 - Nothing is posted, pushed, sent or filed without the maintainer's explicit yes. Show the full text first. No AI footer in
   commit messages or posts unless the maintainer asks for one. **Exception: anything that is or becomes a kernel contribution**
   (commits touching `kernel/`, patches, cover letters) follows the kernel's AI rule, see "Kernel modules".
