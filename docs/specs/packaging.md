@@ -1,6 +1,6 @@
 # Spec: packages, releases and the path into the linux-surface repository
 
-Version 0.2, 18.12.2026, **draft** (decided by the maintainer on 18.12.2026: O-1 to O-6; open: O-7, section 10). Implements G-5 and NFR-6 of
+Version 0.3, 18.12.2026, **draft** (all decisions of section 10 taken by the maintainer on 18.12.2026; P1 starts after plan L1). Implements G-5 and NFR-6 of
 `../requirements/requirements.md`, keeps FR-D3 and FR-M4. Plan: L5, L7, L11 (`../plan.md`). Markers as in `README.md`; here [C] also
 means read in the named source file or repository, with the date.
 
@@ -123,6 +123,7 @@ Recipes, as `surface-control` keeps them under `pkg/` [C, local clone, 17.12.202
 ## 7. Stages
 
 ### 7.1 P1: release packages (L7, L11)
+After the Python reference is complete (plan L1; O-7, decided 18.12.2026).
 Versioned packages from CI on every tag, attached to a GitHub release. A tester installs a downloaded file:
 `sudo apt install ./surface-power_0.2.0-1_all.deb`, `sudo dnf install ./surface-power-0.2.0-1.noarch.rpm`,
 `sudo pacman -U surface-power-0.2.0-1-any.pkg.tar.zst`; on an image-based Fedora (Bazzite) `rpm-ostree install` of the file and a reboot
@@ -180,7 +181,7 @@ The package contains no module. Until `surface_rapl_mmio` is in the linux-surfac
 | O-4 | Package name: `surface-power` or `linux-surface-power` | **decided 18.12.2026: `surface-power`**, like `surface-control` |
 | O-5 | Where the package is built in P3: this repository with the linux-surface key, or their organisation | **decided 18.12.2026: later**, with the linux-surface maintainers; the workflow is written here from P1 on and may stay here |
 | O-6 | Python modules in the system site directory or in a private directory (`/usr/lib/surface-power`) | **decided 18.12.2026: system site directory** with the distributions' helpers; on Fedora and Arch the package is rebuilt when the distribution moves to a new Python minor version. For it: the standard of every family and of their packaging rules, no own start code, what a reviewer at linux-surface expects. Against it: on Fedora and Arch the path carries the Python minor version (`python3.13/site-packages`), so a Python update of the distribution needs a rebuild of the package, otherwise the daemon does not start [C, distribution layout; Debian uses the versionless `dist-packages`]. The private directory avoids that for pure Python, at the price of own start scripts and a layout the packaging rules discourage |
-| O-7 | Order in the plan: P1 now, alongside the beta, or after L1 | open; proposal: P1 now (plan section 6) |
+| O-7 | Order in the plan: P1 now, alongside the beta, or after L1 | **decided 18.12.2026: after L1** (plan section 6, item 11); the beta keeps the installers of section 2 until then |
 
 ## 11. To check before P1 [H]
 
