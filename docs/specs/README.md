@@ -19,6 +19,7 @@ Derived from the [requirements](../requirements/README.md). Each spec names the 
 | [`kernel-mmio-rapl.md`](kernel-mmio-rapl.md) | kernel module for the MMIO copy of PL1/PL2: discovery, register access, opt-in per device, test plan (prototype in `../../kernel/`) | `../requirements/kernel-modules.md` KM-1 – KM-13 |
 | [`kernel-mmio-daemon.md`](kernel-mmio-daemon.md) | daemon side of the MMIO path: zone choice, MSR copy at firmware value, snapshot/restore and enable of the MMIO copy, bounds, resume, foreign changes, reading the copy under the units (B11), tests | KM-9, KM-A7, plan B11 |
 | [`kernel-pl3.md`](kernel-pl3.md) | concept for PL3 from the kernel (MSR `0x615`) | KM-1, 2, 4, 6 |
+| [`packaging.md`](packaging.md) | packages, versions and releases, the stages up to the linux-surface repository, thermald and the default unit, the module until D13 (draft 0.2) | G-5, NFR-6, plan L5, L7, L11 |
 | [`deviations.md`](deviations.md) | every difference from Windows behaviour | G-3, NFR-10 |
 
 Evidence markers:
