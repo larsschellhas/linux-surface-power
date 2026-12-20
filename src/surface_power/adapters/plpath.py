@@ -2,8 +2,10 @@
 
 Chosen once at start, before the snapshot, and not changed while the daemon runs. Windows writes the MMIO copy (MCHBAR + 0x59a0,
 channels 51/52/61) [C, research/15 1]; Linux reaches it only through an `intel-rapl-mmio` zone: the one of the module
-`surface_rapl_mmio` (written only with its parameter allow_write=Y) or the one of the processor thermal driver (PCI 00:04.0), which
-counts as writable (maintainer's decision 24.11.2026, spec 13.1). PL4 and psys stay on their MSR zones on either path (spec 2.3).
+`surface_rapl_mmio` or the one of the processor thermal driver (PCI 00:04.0), which counts as writable (maintainer's decision
+24.11.2026, spec 13.1). The module has two forms: the prototype of this repository is writable only with its parameter
+allow_write=Y; the linux-surface form has no such parameter and is always writable on the devices in its table (plan D13, D16).
+PL4 and psys stay on their MSR zones on either path (spec 2.3).
 """
 import glob
 import os
@@ -48,6 +50,11 @@ def _constraints(zone: str) -> set[str]:
     return {_read(p) for p in glob.glob(os.path.join(zone, "constraint_*_name"))}
 
 
+def in_tree_module(root: str) -> bool:
+    """The linux-surface form of the module is loaded: no parameter `allow_write`. One that exists but cannot be read is not that."""
+    return os.path.isdir(os.path.join(root, MODULE)) and not os.path.lexists(os.path.join(root, ALLOW_WRITE))
+
+
 def writable_zone(root: str) -> tuple[str | None, str | None, str]:
     """(zone, source, reason): a writable MMIO zone with long_term and short_term, or (None, None, why not)."""
     zone = find_mmio_zone(root)
@@ -57,6 +64,8 @@ def writable_zone(root: str) -> tuple[str | None, str | None, str]:
     if not {"long_term", "short_term"} <= _constraints(zone):
         return None, None, f"{name} has no long_term/short_term constraint"
     if os.path.isdir(os.path.join(root, MODULE)):
+        if in_tree_module(root):
+            return zone, "module", f"{name} of surface_rapl_mmio, always writable (the kernel's module, no allow_write parameter)"
         allow = _read(os.path.join(root, ALLOW_WRITE))
         if allow not in ("Y", "1"):
             return None, None, f"{name} of surface_rapl_mmio is read-only (allow_write={allow or '?'})"

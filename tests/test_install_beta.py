@@ -2,6 +2,7 @@
 Every system tool the scripts could reach is replaced by a stand-in on PATH."""
 import os
 import platform
+import shlex
 import shutil
 import stat
 import subprocess
@@ -123,7 +124,6 @@ class InstallBeta(unittest.TestCase):
             self.assertTrue(self.exists(rel), rel)
         self.assertEqual(self.read(self.OPTIONS), "options surface_rapl_mmio allow_write=1\n")
         dropin = self.read(self.DROPIN)
-        self.assertIn("ExecCondition=/bin/grep -qx Y /sys/module/surface_rapl_mmio/parameters/allow_write\n", dropin)
         self.assertIn("Wants=modprobe@surface_rapl_mmio.service modprobe@surface_aggregator_cdev.service\n", dropin)
         self.assertIn("/bin/surface-powerd --control\n", self.read(self.UNIT))
         calls = self.called()
@@ -131,6 +131,70 @@ class InstallBeta(unittest.TestCase):
         self.assertIn("systemctl disable --now thermald.service", calls)
         self.assertLess(calls.index("sign"), calls.index("modprobe surface_rapl_mmio"))
         self.assertLess(calls.index("modprobe surface_rapl_mmio"), calls.index("systemctl restart surface-powerd.service"))
+
+    def condition(self):
+        """Exit code of the drop-in's ExecCondition= on the fake root, split the way systemd splits it."""
+        line = next(x for x in self.read(self.DROPIN).splitlines() if x.startswith("ExecCondition="))
+        self.assertNotRegex(line, r"[$%]")                   # systemd would expand them
+        words = shlex.split(line.removeprefix("ExecCondition="))
+        self.assertEqual(words[:2], ["/bin/sh", "-c"])
+        words[2] = words[2].replace("/sys/module", f"{self.root}/sys/module")
+        return subprocess.run(words, capture_output=True, timeout=10).returncode
+
+    def test_the_unit_starts_only_with_a_writable_module_of_either_form(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual(self.condition(), 0)                                        # ours, allow_write=Y
+        self.put(self.PARAM, "N\n")
+        self.assertIn(self.condition(), range(1, 255))                               # 1 to 254: skipped, not failed
+        shutil.rmtree(os.path.join(self.root, self.MODULE, "parameters"))
+        self.assertEqual(self.condition(), 0)                                        # the kernel's own
+        shutil.rmtree(os.path.join(self.root, self.MODULE))
+        self.assertIn(self.condition(), range(1, 255))                               # no module
+
+    MODULE = "sys/module/surface_rapl_mmio"
+    PARAM = MODULE + "/parameters/allow_write"
+
+    def kernel_ships_the_module(self, loaded=True):
+        self.put(f"lib/modules/{KVER}/kernel/drivers/platform/surface/surface_rapl_mmio.ko.zst", "")
+        if loaded:
+            os.makedirs(os.path.join(self.root, self.MODULE))
+
+    def test_uses_the_kernels_module_where_it_is_loaded(self):
+        self.kernel_ships_the_module()
+        os.rmdir(os.path.join(self.root, f"lib/modules/{KVER}/build"))               # needs no headers
+        self.put(self.KO, "")                                                        # it would take precedence
+        r = self.run_script(ENABLED_UNITS="thermald.service", MAKE_FAILS="1", SIGN="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ships the module", r.stdout)
+        self.assertFalse(self.exists(self.KO))
+        self.assertFalse(self.exists(self.OPTIONS))
+        self.assertTrue(self.exists(self.UNIT))
+        self.assertEqual(self.condition(), 0)
+        calls = self.called()
+        self.assertFalse({"make", "sign", "rmmod surface_rapl_mmio", "modprobe surface_rapl_mmio"} & set(calls), calls)
+        self.assertIn(f"depmod {KVER}", calls)
+        self.assertIn("systemctl enable surface-powerd.service", calls)
+        self.forget_calls()
+        r = self.run_script("--remove")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("rmmod surface_rapl_mmio", self.called())                   # the kernel's own stays loaded
+        self.assertIn("systemctl enable --now thermald.service", self.called())
+        self.assertFalse(self.exists(self.DROPIN))
+
+    def test_builds_ours_where_the_kernels_module_does_not_take_the_device(self):
+        self.kernel_ships_the_module(loaded=False)
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertIn("make", self.called())
+        self.assertTrue(self.exists(self.KO))
+        self.assertTrue(self.exists(self.OPTIONS))
+
+    def test_a_module_loaded_by_hand_is_not_the_kernels(self):
+        os.makedirs(os.path.join(self.root, self.MODULE))                            # no parameter, but nothing under kernel/
+        self.assertEqual(self.run_script().returncode, 0)
+        calls = self.called()
+        self.assertIn("make", calls)
+        self.assertLess(calls.index("rmmod surface_rapl_mmio"), calls.index("modprobe surface_rapl_mmio"))
+        self.assertTrue(self.exists(self.KO))
 
     def test_goes_on_from_the_control_test(self):
         self.put("sys/module/surface_rapl_mmio/parameters/allow_write", "Y\n")

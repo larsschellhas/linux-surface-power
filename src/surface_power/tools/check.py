@@ -192,6 +192,9 @@ class Check:
             return "no profile with a platform type for this device", None
         if state["proc_thermal"]:
             return "the processor thermal device 00:04.0 is present: the kernel's own MMIO zone exists, the module would decline", None
+        if module.in_kernel(self.root):            # before the signing: there is nothing to build, sign or unload
+            return ("your kernel already contains the module surface_rapl_mmio and has loaded it for this device; these stages test "
+                    "the separate module of this repository, which such a device no longer needs"), None
         sig = signing.decide(self.root)
         if sig.case == "E":
             return sig.describe(), None
@@ -638,7 +641,7 @@ class Check:
         if paused and self.watch.running:
             time.sleep(3)                      # a restarted service writes its limits in its first seconds
             self.watch.sample()
-        if not module.loaded(self.root):
+        if not module.loaded(self.root) or module.in_kernel(self.root):      # the kernel's own module stays loaded
             self.markers.run_ended_cleanly()
         self.undo.stop_watchdog()
         if self.watch.running:
