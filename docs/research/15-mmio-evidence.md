@@ -57,6 +57,52 @@ Both constants appear once in every client binary. Tables for types 3 (Gemini La
   build is therefore tied to a kernel version.
 - Powercap writes go through `write_raw` with a mask. The zone attribute `enabled` is not a single bit: it sets PL1 enable, PL1 clamp, PL2 enable and PL2 clamp, and the core clears enable and clamp of every limit when a package is removed [C, `intel_rapl_common.c` `set_domain_enable`, `rapl_default_set_floor_freq`, `rapl_remove_package_cpuslocked`, verified 23.11.2026].
 
+## 3a. Sources for every hardware constant of the module (21.12.2026)
+Read in Intel's public datasheets: **ICL** = 10th generation, Ice Lake U/Y (Book 3), document 341078, revision 004; **TGL** = 11th generation, Tiger Lake UP3/UP4/H35
+(Pro 8), document 631122, revision 003; **MTL** = "Core Ultra Processors for H-series and U-series Platforms CFG and MEM Registers" (Pro 10), content ID 795258,
+[edc.intel.com](https://edc.intel.com/content/www/us/en/design/publications/14th-generation-core-processors-cfg-and-mem-registers/). In-kernel sources: **int340x** =
+`processor_thermal_rapl.c`, **gfx** = `include/drm/intel/mchbar_regs.h`, **EDAC** = `drivers/edac/igen6_edac.c` (`v7.3-surface-devel`). Printed page numbers.
+
+| Constant | ICL | TGL | MTL | Further sources |
+|---|---|---|---|---|
+| MCHBAR register, config `0x48`, 64 bit (so `0x4c` is the upper half), enable bit 0 | p. 65-66 | p. 71-72 | yes | EDAC |
+| MCHBAR address bits | 38:16 | 38:17 | 41:17 | EDAC: the same three ranges. The prototype's 41:15 is in none of them; the additional bits are reserved, so its comparison is only stricter. The linux-surface patch uses the documented range of each generation since 21.12.2026 |
+| `0x58f0` performance status | p. 154-155 | p. 174-175 | yes | int340x |
+| `0x5930` power info | **not listed** | **not listed** | **not listed** | int340x (used for all three generations), gfx (`PCU_PACKAGE_POWER_SKU`); SB3 reads 15 W, the CPU's TDP [M]. Read only, for `max_power_uw` |
+| `0x5938` units (power 3:0, energy 12:8, time 19:16) | p. 162-163 | p. 182-183 | yes | int340x, gfx |
+| `0x593c` energy | p. 163 | p. 183 | yes | int340x, gfx |
+| `0x59a0` limit: PL1 14:0, enable 15, window 23:17, PL2 46:32, PL2 enable 47, lock 63 | p. 168-169 | p. 187-189 | yes | int340x, Windows (section 1) |
+| PL1 clamp, bit 16 | reserved | reserved | yes | int340x, Windows; effect of `enabled=1` measured on the SB3 |
+| PL2 clamp, bit 48 | reserved | reserved | reserved | int340x, Windows; the bit can be set on the SB3 (`0x000181e800dd8050`) [M] |
+| Lock, bit 31; PL2 window, bits 55:49 | reserved | reserved | reserved | int340x. The module never writes them |
+
+- The ICL and TGL datasheets state that the limits of this register and of the MSR are evaluated separately, which supports DV-8 (two independent copies).
+- The 3 W floor is a choice of the module, not a processor limit: it is the lowest PL1 and PL2 minimum in the blobs of the listed devices (Pro 10 3 / 3 W; Pro 8 5 / 4 W;
+  Book 3 15" 7.5 / 15 W; range columns of the device pages) and of all blobs with a range.
+- `0x5000` and `0x1000` are not hardware values: they are the 4 KiB page that holds all five registers.
+- The MCHBAR addresses are chosen by the firmware, not by Intel: sources are the Windows constants and the readings in section 2.
+- None of this holds for every Intel processor (Gemini Lake: PL1/PL2 at `0x70a8`, section 1). A new generation needs its own datasheet check before a table entry.
+
+**Further generations of the Surface devices (datasheets read 21.12.2026, Intel's web pages).** ADL = 12th generation, IDs 767625 and 767626; RPL = 13th generation, ID 767624;
+LNL = "Core Ultra 200V Series Processors CFG and MEM Registers", ID 831649 (all under `edc.intel.com/content/www/us/en/design/publications/`);
+ADL-N = Processor / Core i3 / Core 3 N-Series, Volume 2, document [759604](https://cdrdv2.intel.com/v1/dl/getContent/759604), revision 003 (January 2025).
+
+| Item | ADL (both documents) | ADL-N (Go 4) | RPL | LNL |
+|---|---|---|---|---|
+| MCHBAR `0x48`, enable bit 0, address bits | 41:17 | 41:17 (section 3.1.14) | 41:17 | 41:17 |
+| `0x5938` units, `0x593c` energy | same as TGL | same (3.3.20, 3.3.21) | same | same |
+| `0x59a0` PL1 14:0, enable 15, clamp 16, window 23:17, PL2 46:32, enable 47, lock 63 | same | same (3.3.30) | same | same |
+| PL2 clamp 48, PL2 window 55:49 | reserved | **documented** | reserved | **documented** |
+| `0x58f0` performance status | not listed | listed (3.3.14) | not listed | listed |
+| `0x5930` power info | not listed | not listed | not listed | not listed |
+
+- So the limit register is documented with one layout for Ice Lake to Lunar Lake. Not checked: which processor lines each ADL and RPL document covers [H].
+- "Reserved" in these tables means that Intel documents no function; it does not prove that the bit does nothing. The PL2 clamp is marked reserved and read-only for Ice Lake,
+  yet `enabled=1` sets bit 48 on the SB3 (`0x000181e800dd8050`) [M]. What the bit does on the generations where it is reserved is not known [H]. ICL to MTL and RPL: Intel's own
+  int340x driver and Windows write it. The module keeps every bit it does not own as read (read-modify-write).
+- A datasheet does not say where the firmware puts the MCHBAR, whether it enables or locks this copy, whether 00:04.0 is hidden, or which SKU a device reports. Those come from a
+  reading on the device, so the evidence list for a table entry (`docs/specs/kernel-mmio-rapl.md` 6.1) stays.
+
 ## 4. Measured firmware state of the MMIO copy [M, readings by testers and on the SB3]
 | Device | MMIO PL1 / PL2 | enabled | MSR copy PL1 / PL2 (firmware) |
 |---|---|---|---|
