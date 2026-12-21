@@ -62,6 +62,16 @@ Surface Book 3 15" (reference device, firmware and drivers as on this machine). 
 ## Traps found on the way
 - DKMS packages under `updates/dkms/` shadow the in-tree modules of the same name. Check with `modinfo -n <module>`; after removing a package run `depmod -a <kernel>` and
   `update-initramfs -u -k <kernel>` (the prototype registry was inside the initramfs) and remove `/etc/modules-load.d/sb3-ssam-sensors.conf` [M].
+- The same trap came back with kernel 7.3.9 (19.–20.12.2026, SB3 15") [M]. The prototypes had been taken off 7.3.6-1 but were still registered in DKMS (`dkms status` listed them for 7.3.4-2), and
+  with `AUTOINSTALL="yes"` they were built again for 7.3.9-1 and 7.3.9-2. Their registry created neither `01:03:01:00:02` nor `01:03:02:00:02`, so there was no `surface_thermal`, 505, 509, 605 and 609
+  were missing, and the daemon stayed in dry-run although the MMIO path was there. What follows from it:
+  - Remove a prototype from DKMS completely: `dkms remove <package>/<version> --all`, then delete `/usr/src/<package>-<version>`. Uninstalling it for one kernel is not enough.
+  - Rebuild the initramfs of **every** installed kernel afterwards. `/etc/initramfs-tools/modules` on this machine lists the registry, so the copy in the initramfs loads about 1 s after the kernel
+    starts, long before the root partition is mounted. After `dkms remove` and a reboot without `update-initramfs` the old registry was still the loaded one.
+  - `modinfo -n` names the file on disk, not the module that is loaded. Compare `cat /sys/module/<module>/srcversion` with `modinfo -F srcversion <module>`; an `O` in
+    `/sys/module/<module>/taint` marks an out-of-tree build. Contents of the initramfs: `lsinitramfs /boot/initrd.img-<kernel> | grep aggregator_registry`.
+  - With the registry of the kernel loaded, both `surface_thermal` devices and the three fans were there and the daemon started in control [M, 20.12.2026, 7.3.9-2].
+  - A new initramfs changes PCR 9. A TPM binding of the LUKS key that includes PCR 9 has to be renewed after the next start [M].
 - `apt update` printed only `OK … InRelease` while the local `Packages` list of `pkg.surfacelinux.com` was from 17.11.2026 and the server had 7.3.5-1 and 7.3.6-1: the `InRelease` was already
   current, so apt did not fetch the list again. Deleting the two files `/var/lib/apt/lists/pkg.surfacelinux.com_debian_dists_release_{InRelease,main_binary-amd64_Packages}` and running
   `apt update` fixed it [M].
