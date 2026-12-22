@@ -138,11 +138,11 @@ class FakeSys:
 
     # --- the MMIO copy of PL1/PL2 (specs kernel-mmio-rapl.md, kernel-mmio-daemon.md 12) ---
 
-    def add_mmio_zone(self, kind: str = "module", allow_write: str = "Y", enabled: int = 0, pl1_uw: int = 25_000_000,
+    def add_mmio_zone(self, kind: str = "module", allow_write: str | None = "Y", enabled: int = 0, pl1_uw: int = 25_000_000,
                       pl2_uw: int = 61_000_000, window_us: int = 27983872) -> str:
         """An `intel-rapl-mmio:0` zone as the RAPL core shows it. `kind` "module": made by surface_rapl_mmio, with its parameter
-        `allow_write` ("Y"/"N"); "kernel": made by the processor thermal driver (PCI 00:04.0 present), with a PL4 constraint and a
-        DRAM sub-zone. Values are the SB3's firmware MMIO copy (25/61 W, disabled) [M]. Returns the zone path relative to the root."""
+        `allow_write` ("Y"/"N"; None: the linux-surface form of the module, which has no such parameter); "kernel": made by the
+        processor thermal driver (PCI 00:04.0 present), with a PL4 constraint and a DRAM sub-zone. Values are the SB3's firmware MMIO copy (25/61 W, disabled) [M]. Returns the zone path relative to the root."""
         z = MMIO_ZONE
         self.write(f"{z}/name", "package-0")
         self.write(f"{z}/enabled", enabled)
@@ -154,7 +154,10 @@ class FakeSys:
             self.write(f"{z}/constraint_{i}_time_window_us", win)
             self.write(f"{z}/constraint_{i}_max_power_uw", mx)
         if kind == "module":
-            self.write(MMIO_PARAM, allow_write)
+            if allow_write is None:
+                os.makedirs(self.path("sys/module/surface_rapl_mmio"), exist_ok=True)
+            else:
+                self.write(MMIO_PARAM, allow_write)
         elif kind == "kernel":
             os.makedirs(self.path(PROC_THERMAL), exist_ok=True)
             self.write(f"{z}/constraint_2_name", "peak_power")

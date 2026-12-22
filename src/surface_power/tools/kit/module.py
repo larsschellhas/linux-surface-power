@@ -8,7 +8,7 @@ import re
 import shutil
 import time
 
-from ...adapters import rapl_copies
+from ...adapters import plpath, rapl_copies
 from . import MCHBAR_BY_PLATFORM, MODULE_SRC, ZONE, read, read_int, sh, signing, system
 from .undo import unload_module
 
@@ -130,6 +130,11 @@ def module_log(lines: int = 60) -> list[str]:
 
 def loaded(root: str) -> bool:
     return os.path.isdir(os.path.join(root, "sys/module", NAME))
+
+
+def in_kernel(root: str) -> bool:
+    """The loaded module is the kernel's own (linux-surface form, loaded by its alias), not the one this kit builds."""
+    return plpath.in_tree_module(root)
 
 
 def build(tmp: str, release: str, compiler: str | None, sign_as: signing.Signing) -> tuple[str | None, str]:

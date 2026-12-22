@@ -30,6 +30,11 @@ sudo modprobe -a msr surface_aggregator_cdev
 ```
 
 ## 2. Load the module with write permission
+If your kernel already contains the module, skip this step. That is the case if this prints `kernel module in use`:
+```bash
+[ -d /sys/module/surface_rapl_mmio ] && [ ! -e /sys/module/surface_rapl_mmio/parameters/allow_write ] && echo "kernel module in use"
+```
+Otherwise build and load ours:
 ```bash
 build_dir=$(mktemp -d)
 cp kernel/surface-rapl-mmio/Kbuild kernel/surface-rapl-mmio/Makefile \
@@ -88,7 +93,8 @@ cp /run/surface-power/status.json control-status.json
 ```bash
 cp /var/lib/surface-power/series-*.csv .
 ```
-Confirm that the daemon stopped and [check the journal for restore errors](#verify-restoration) before unloading the module.
+Confirm that the daemon stopped and [check the journal for restore errors](#verify-restoration) before unloading the module
+(the kernel's own module too; it is back after the next boot).
 
 ```bash
 sudo rmmod surface_rapl_mmio
@@ -144,7 +150,7 @@ sudo python3 scripts/thermal-action-test.py 3
 If a stage says it is too warm to start, let the machine cool. If the temperature is not reached within the time limit, add `--temp 40`.
 Stop if anything else happens than described.
 
-Switch the machine on again (the module is gone and the daemon does not start by itself), then save the log, remove the installation and
+Switch the machine on again (a module you loaded by hand is gone and the daemon does not start by itself), then save the log, remove the installation and
 post `heat-test.log` in your device issue:
 ```bash
 journalctl -u surface-powerd -u surface-power-sleep --since today -o short-iso --no-hostname > heat-test.log
