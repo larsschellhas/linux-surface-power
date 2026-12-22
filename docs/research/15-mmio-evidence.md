@@ -35,7 +35,7 @@ devices), `463d42bc` (Pro 10), `3db5fe38` (Pro 10 5G), `f884dca0` (Laptop 7 5G).
 |---|---|---|---|---|
 | 1 Ice Lake | `SurfaceSmfIcelakeClient` | A | `0xfed10000` | Book 3 13"/15" (`8030e5ac`), Laptop Go 1 (`dee1fad5`) |
 | 2 Tiger Lake | `…TigerlakeClient` | A | `0xfedc0000` | Pro 7+, Pro 8 (`18ed0894`), Laptop 4 Intel, Laptop Go 2, Laptop Studio 1 (`0d5efa50`) |
-| 4 Alder Lake | `…AlderlakeClient` | C | `0xfedc0000` | Pro 9 Intel, Laptop 5, Laptop Go 3 (`0d5efa50`) |
+| 4 Alder Lake | `…AlderlakeClient` | C | `0xfedc0000` | Pro 9 Intel, Laptop 5, Laptop Go 3 (`0d5efa50`); re-checked for the Pro 9 package 22.12.2026: client sha256 `0d5efa50…`, prepare code sets table C and `0xfedc0000` for types 4 and 5, table C has 51/52 → MMIO `0x59a0`/`0x59a4` and 61 → `0x59a0`; the Pro 9 integration driver (`385cf1ae…`, 93.52.12.0) names only `SurfaceSmfAlderlakeClient` [C] |
 | 5 Alder Lake (EC) | `…AlderlakeClientEc` | C | `0xfedc0000` | Go 4 (type from an ACPI `_DSM`, 5 in the public dump [H firmware]) |
 | 6 Raptor Lake | `…RaptorlakeClient` | D | `0xfedc0000` | Laptop Studio 2 (`0d5efa50`) |
 | 7 Meteor Lake | `…MeteorlakeClient` | E | `0xfedc0000` | Pro 10 (`463d42bc`), Pro 10 5G (`3db5fe38`), Laptop 6 (`0d5efa50`), Laptop 7 5G (`f884dca0`) |
@@ -93,10 +93,11 @@ ADL-N = Processor / Core i3 / Core 3 N-Series, Volume 2, document [759604](https
 | `0x5938` units, `0x593c` energy | same as TGL | same (3.3.20, 3.3.21) | same | same |
 | `0x59a0` PL1 14:0, enable 15, clamp 16, window 23:17, PL2 46:32, enable 47, lock 63 | same | same (3.3.30) | same | same |
 | PL2 clamp 48, PL2 window 55:49 | reserved | **documented** | reserved | **documented** |
-| `0x58f0` performance status | not listed | listed (3.3.14) | not listed | listed |
+| `0x58f0` performance status | listed (corrected 22.12.2026) | listed (3.3.14) | not listed [H, see below] | listed |
 | `0x5930` power info | not listed | not listed | not listed | not listed |
 
-- So the limit register is documented with one layout for Ice Lake to Lunar Lake. Not checked: which processor lines each ADL and RPL document covers [H].
+- So the limit register is documented with one layout for Ice Lake to Lunar Lake. Not checked: which processor lines each RPL document covers [H].
+- **ADL re-read 22.12.2026** for the Pro 9 entry of the module (D13), both documents, revision 1.3 of 07/13/2023: MCHBAR `0x48` 41:17 with enable bit 0; `0x58f0`, `0x5938` (power unit default 3, 1/8 W), `0x593c`, `0x59a0` as in the table; PL1 lock 31 and 62:48 reserved, lock 63 locks the whole register. The `0x58f0` page exists in both ("Package RAPL Performance Status"); its address has no offset number, which is why the 21.12. reading missed it. The same may apply to RPL [H]. Neither document says which processor lines it covers; both chapters are named `ADL_P_LStep_Uncore` (address of the pages only). The Pro 9 has a Core i5-1245U (U-series); whether these documents cover it stays [H], without effect on the mask, because no Alder Lake document gives other address bits.
 - "Reserved" in these tables means that Intel documents no function; it does not prove that the bit does nothing. The PL2 clamp is marked reserved and read-only for Ice Lake,
   yet `enabled=1` sets bit 48 on the SB3 (`0x000181e800dd8050`) [M]. What the bit does on the generations where it is reserved is not known [H]. ICL to MTL and RPL: Intel's own
   int340x driver and Windows write it. The module keeps every bit it does not own as read (read-modify-write).
