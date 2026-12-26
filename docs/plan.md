@@ -1,6 +1,6 @@
 # Project plan: from the reference device to a rollout on every SMF Surface
 
-Version 1.156, 22.12.2026. This is the single plan of the project: target, work packages, their state, and what comes next. Read it
+Version 1.157, 27.12.2026. This is the single plan of the project: target, work packages, their state, and what comes next. Read it
 first; it is kept current with every change of state (section 7). [Plan through version 1.105](archive/plan-through-1.105.md). Evidence markers as in `docs/README.md`: [C] driver code or ACPI
 table, [M] measured, [H] hypothesis, [D] design decision.
 
@@ -87,7 +87,7 @@ kernel interfaces it needs are in the released linux-surface kernel; fail-safe c
 | C1 | Field tests AC-L1–L3 (skin 48 °C, ~32 W, psys 45/100 W) | ✅ | – |
 | C2 | PL3/PL4 measured, all 9 outputs written | ✅ | – |
 | C3 | **First SB3 control soak** | ✅ | The November run had no daemon crash after the watchdog fix. Its duration and controller coverage were insufficient for C4, so it led to C6. [Detailed history](archive/plan-through-1.105.md#2-overview). |
-| C4 | **Enable control by default for the tested SB3 15-inch SKU** | ✅ | Maintainer approval and installation on 05.12.2026 [M]. The SKU-specific profile is tested. The shared name profile remains untested (C5). [Detailed history](archive/plan-through-1.105.md#2-overview). |
+| C4 | **Enable control by default for the tested SB3 15-inch SKU** | ✅ | Maintainer approval and installation on 05.12.2026 [M]. The SKU-specific profile is tested. The shared name profile remains untested (C5). **Confirmed by the long-term observation (26.11. – 27.12.2026, ten runs, about 363 h awake in control, about 277 h of them after the flag):** since B26 no watchdog kill in 37 sleep cycles (longest 48.5 h), since L8 no yield, no emergency in 24 base detaches, memory at most 39.9 MB VmHWM and 29.0 MB `anon`, CPU 0.28 – 0.43 % of one core since 08.12.; controllers 1–4 seen active [M, raw `langzeit/abschluss.md`]. Twice the PL path was not `mmio` after a kernel update without a rebuilt `surface_rapl_mmio` (19.12. dry-run, 21.–22.12. `msr`): a gap of the hand-built module, not of the daemon. [Detailed history](archive/plan-through-1.105.md#2-overview). |
 | C5 | Surface Book 3 13" (shares the profile) | ⏳ 🙋 | tester report with DMI values. SKUs from Microsoft's public reference (learn.microsoft.com `surface-system-sku-reference`, read 26.11.2026, page updated 27.10.2026): 13" `Surface_Book_3_1900`, 15" `Surface_Book_3_1899`, none shared; the 15" value equals the one measured on the reference device [M]; the 13" value is not confirmed by a report. Since 26.11.2026 the 13" and unknown variants stay on `surface-book-3.toml` (untested); a SKU match wins over a name match, a test keeps the two profiles' options equal |
 | C6 | **Second SB3 control soak on MMIO** | ✅ | Closed by the maintainer on 26.11.2026 after the interim evaluation. Long-term observation replaced a repeat. [Detailed history](archive/plan-through-1.105.md#2-overview). |
 | **D** | **Kernel interfaces in linux-surface** | 🔄 | |
@@ -187,7 +187,7 @@ behaviour of the SB3 is explained and specified (reached 14.11.2026). Open: requ
   implementation sequence are in the [plan archive](archive/plan-through-1.105.md#3-work-packages-in-detail).
 
 ### C. Reference device
-The SB3 15-inch SKU passed the maintainer's C4 checks. Long-term observation continues. The remaining SB3 profile task is C5:
+The SB3 15-inch SKU passed the maintainer's C4 checks, and the long-term observation (26.11. – 27.12.2026) confirmed it; the observation has ended. The remaining SB3 profile task is C5:
 confirm the 13.5-inch DMI match and behaviour on that hardware. See the [SB3 test notes](knowledge/sb3-test-practice.md)
 and [C3–C6 evidence](archive/plan-through-1.105.md#2-overview).
 
@@ -306,8 +306,9 @@ The order below follows the existing rollout sequence. The
 [previous critical path and dated decisions](archive/plan-through-1.105.md#6-critical-path-and-next-steps)
 record how it was established.
 
-1. **Reference device (C4, C6):** the 15-inch SB3 profile is now tested. Continue the long-term observation and keep the shared
-   13.5-inch profile untested until there is device evidence (C5).
+1. **Reference device (C4, C6):** the 15-inch SB3 profile is tested and the long-term observation is complete (27.12.2026). Keep the shared
+   13.5-inch profile untested until there is device evidence (C5). Until the MMIO driver (draft kernel#220, D13) ships in a linux-surface
+   kernel, rebuild `surface_rapl_mmio` after every kernel update on the SB3.
 2. **MMIO (F2, D5, D13):** the updated S5 passed on the Pro 8 and Pro 10 and thermald is settled there. The linux-surface PR is
    open as draft kernel#220 (21.12.2026); the Pro 9 is added (22.12.2026, D13); waiting for review. Get the
    module steps from the Pro 7+. D16 before a kernel with it is released; then E4.
@@ -355,7 +356,9 @@ in item 11; until then the beta keeps the installers from the checkout. P3 (L5) 
 
 | Date | Change |
 |---|---|
-| 22.12.2026 | 1.155 (1.154 was skipped: it was the number of the D16 branch, now 1.156): reports of 21./22.12. evaluated. Pro 9 (#7): full kit report, items 1–5 of the table evidence met; on the maintainer's decision added to kernel#220 with an Alder Lake mask, signed off again, force-pushed and explained in the PR (D5, D13). Pro 10 (#3): heat-request test passed, all beta entry criteria met; beta opened for it by the maintainer (F2, L9). Replies posted in #3 and #7. `research/15`: Pro 9 driver re-checked, ADL datasheets re-read, `0x58f0` is listed for ADL. |
+| 27.12.2026 | 1.157 (first numbered 1.154, then 1.156 on the D16 branch): D16 implemented (daemon, beta and control installers, tester kit accept the linux-surface form of `surface_rapl_mmio`, which has no parameter `allow_write`); tested on fakes, not yet with such a kernel; waits as a pull request for kernel#220. |
+| 27.12.2026 | 1.156: long-term observation of the SB3 15" completed (ten runs, 26.11. – 27.12.2026, about 363 h awake in control, 62 valid sleeps, 24 detaches, one watchdog kill before B26, none since); C4 confirmed; PL path twice not `mmio` after kernel updates without a rebuilt module (19.12., 21.–22.12.); kernel MEI warning and oops at the sleep of 24.–26.12. noted (kernel, not the daemon). |
+| 22.12.2026 | 1.155 (1.154 is used by the open D16 branch): reports of 21./22.12. evaluated. Pro 9 (#7): full kit report, items 1–5 of the table evidence met; on the maintainer's decision added to kernel#220 with an Alder Lake mask, signed off again, force-pushed and explained in the PR (D5, D13). Pro 10 (#3): heat-request test passed, all beta entry criteria met; beta opened for it by the maintainer (F2, L9). Replies posted in #3 and #7. `research/15`: Pro 9 driver re-checked, ADL datasheets re-read, `0x58f0` is listed for ADL. |
 | 07.12.2026 | 1.106: archived completed implementation details and the earlier change log. Active work package IDs and rollout gates are retained. The generated device overview supplies corpus and profile data. The plan and specs record the latest kit, load and sensor-hold evidence. The critical path reflects current work, and E1 includes the fan-node review finding. |
 | 07.12.2026 | 1.107: condensed completed work and replaced historical profile and kernel detail with links. Grouped research by topic and added a guide to the SMF channel references. |
 | 07.12.2026 | 1.108: put the current control-test invitation and beta status with the tester requests. Updated the guides and tool references. |
@@ -402,6 +405,5 @@ in item 11; until then the beta keeps the installers from the checkout. P3 (L5) 
 | 18.12.2026 | 1.149: packaging planned (maintainer asked for a draft on 17.12.): new spec `specs/packaging.md` 0.2 with the end state (one package `surface-power` in the linux-surface repository once the module is in the kernel), versions, stages and decisions; new L11 (release packages on GitHub), L5 and L7 point to it; critical path: P1 may run alongside the beta (O-7, open). Decided by the maintainer 18.12.2026: no own update channels before the linux-surface repository (O-2), the module stays with `install-beta.sh` (O-1), package name `surface-power` (O-4), where P3 is built is settled later (O-5), Python modules in the system site directory (O-6). Found: the control unit stops thermald also where the daemon falls back to dry-run; decided (O-3): the daemon stops thermald only when it enters control and starts it again at its stop, no `Conflicts=` in the unit, built with L11 (spec 5). |
 | 18.12.2026 | 1.150: decision O-7 of `specs/packaging.md` (now 0.3), maintainer: release packages (L11) come after L1, in critical-path item 11, not alongside the beta; the beta keeps the installers from the checkout. With that the thermald change of O-3 waits for L11 too. |
 | 18.12.2026 | 1.151: D10, D15: qzed's review of kernel#212 (17.12.) answered after a static check whether the EC can be asked for TMP `0x24` (raw note `kernel212-abfrage-tmp24-2026-12-18.md`): it cannot; Windows uses per-device tables (blob per SKU, `SurfaceIntegrationDriver` per device), and the blob does not match the EC firmware everywhere. Reply 7842862156 posted with the maintainer's yes: sensor mask in the node, property = EC capability, value stays in userspace. |
-| 22.12.2026 | 1.156 (1.154 before the rebase onto 1.155): D16 implemented (daemon, beta and control installers, tester kit accept the linux-surface form of `surface_rapl_mmio`, which has no parameter `allow_write`); tested on fakes, not yet with such a kernel; waits as a pull request for kernel#220. |
 | 21.12.2026 | 1.153: D13: datasheet sources for the module's constants; check of the stored limit when it is switched on, MCHBAR address bits per generation, sources in the code comments; SB3 test passed; opened as draft kernel#220 and linux-surface#2479, update in kernel#214. |
 | 20.12.2026 | 1.152: D13: the linux-surface patch for `surface_rapl_mmio` is prepared locally (branch, drafts) and passed its test on the SB3 15", not pushed; new D16 (daemon, beta installer and kit need the parameter `allow_write`, which the in-tree module does not have); kernel#213 and kernel#215 are merged since 17.12.2026 (D2, D9, D11). |
