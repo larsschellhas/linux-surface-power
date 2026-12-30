@@ -171,3 +171,43 @@ model = "Surface Pro 9"
 platform = "alderlake"
 issue = 7
 note = "09.12.2026, from the tester's summary; firmware MMIO copy enabled"
+
+[[passed]]
+stage = "S1"
+sku = "Surface_Laptop_4_1950:1951"
+model = "Surface Laptop 4"
+platform = "tigerlake"
+issue = 6
+note = "30.12.2026; firmware MMIO copy enabled"
+
+[[passed]]
+stage = "S2"
+sku = "Surface_Laptop_4_1950:1951"
+model = "Surface Laptop 4"
+platform = "tigerlake"
+issue = 6
+note = "30.12.2026; firmware MMIO copy enabled"
+
+[[passed]]
+stage = "S3"
+sku = "Surface_Laptop_4_1950:1951"
+model = "Surface Laptop 4"
+platform = "tigerlake"
+issue = 6
+note = "30.12.2026; firmware MMIO copy enabled"
+
+[[passed]]
+stage = "S4"
+sku = "Surface_Laptop_4_1950:1951"
+model = "Surface Laptop 4"
+platform = "tigerlake"
+issue = 6
+note = "30.12.2026; firmware MMIO copy enabled"
+
+[[passed]]
+stage = "S5"
+sku = "Surface_Laptop_4_1950:1951"
+model = "Surface Laptop 4"
+platform = "tigerlake"
+issue = 6
+note = "30.12.2026; firmware MMIO copy enabled"

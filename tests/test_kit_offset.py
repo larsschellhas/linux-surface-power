@@ -7,10 +7,12 @@ import tempfile
 import unittest
 from unittest import mock
 
+import helpers
 from fakemachine import FakeMachine
 from test_kit_run import YES, KitRun
 
 from surface_power.adapters import fan
+from surface_power.loader import parser
 from surface_power.tools import check
 from surface_power.tools.kit import chain, offset, result, system
 
@@ -301,6 +303,15 @@ class WholeRun(KitRun):
         agreed = c.ask_everything()
         self.assertFalse(agreed["offset"])
         self.assertEqual(ec.sent, [])
+
+    def test_the_output_is_found_in_the_controller_lines_as_the_firmware_blobs_have_it(self):
+        # Real blobs name 509 only as the output of a line; the channel section lists the power limits alone.
+        ref = (offset.CHANNEL.guid, offset.CHANNEL.channel)
+        blob = helpers.BlobBuilder().line("026CCFCC-A52A-4DB1-8B49-D2BAAFCAD329", 1, [], [ref], [0])
+        c = self.check_object(YES)
+        with mock.patch.object(check.system, "blob", return_value=({}, parser.parse_text(blob.text()))):
+            c.offset_reason()
+        self.assertTrue(c.offset_blob)
 
     def test_a_blob_without_the_output_skips_with_the_reason(self):
         c = self.check_object({**YES, "sensor offset": "offset"})
