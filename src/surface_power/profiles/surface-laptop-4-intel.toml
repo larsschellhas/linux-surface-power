@@ -1,7 +1,7 @@
 # Device profile: Surface Laptop 4 (Intel). Spec supervisor 6. Holds no limit values (G-2): those come from the device's blob.
 # Matched by SKU (DMI product_sku). Source: the public Surface driver-pack catalogue (OSDeploy `core/driverpacks/surface.json`,
 # commit 1fcc2829, 30.09.2026; field `SystemId`); 1950:1951 is the kernel's own match for the Intel 13.5" (surface_gpe); 1978:1979
-# (15") in a tester report (linux-surface#2383, 20.11.2026). The AMD model shares the product name, so this profile matches by
+# (15") in a tester report (linux-surface#2383, 20.11.2026); 1950:1951 confirmed by a kit report (issue #6, 30.12.2026). The AMD model shares the product name, so this profile matches by
 # SKU.
 # Created 23.11.2026 without a report from this device (docs/plan.md F5). Not validated on a device: tested stays false, so the
 # daemon runs dry-run unless started with --control. A report from the device confirms the SKU.

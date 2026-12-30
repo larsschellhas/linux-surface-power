@@ -219,7 +219,8 @@ class ModuleTable(unittest.TestCase):
         body = source[source.index("srm_devices[] = {"):source.index("{ }\n};", source.index("srm_devices[] = {"))]
         table = {sku: platform.lower() for sku, platform in re.findall(
             r'DMI_EXACT_MATCH\(DMI_PRODUCT_SKU, "([^"]+)"\),\s*\},\s*\.driver_data = \(void \*\)SRM_(\w+),', body)}
-        self.assertEqual(table, {"Surface_Book_3_1899": "icelake", "Surface_Pro_8_1983": "tigerlake",
+        self.assertEqual(table, {"Surface_Book_3_1899": "icelake", "Surface_Laptop_4_1950:1951": "tigerlake",
+                                 "Surface_Pro_8_1983": "tigerlake",
                                  "Surface_Pro_10_for_Business_2079": "meteorlake"})
         self.assertEqual(body.count("DMI_PRODUCT_SKU"), len(table))
         self.assertEqual(module.IN_MODULE_TABLE, set(table))

@@ -83,6 +83,14 @@ static const struct dmi_system_id srm_devices[] = {
 		.driver_data = (void *)SRM_ICELAKE,
 	},
 	{
+		.ident = "Surface Laptop 4 (13.5 inch, Intel)",
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "Microsoft Corporation"),
+			DMI_EXACT_MATCH(DMI_PRODUCT_SKU, "Surface_Laptop_4_1950:1951"),
+		},
+		.driver_data = (void *)SRM_TIGERLAKE,
+	},
+	{
 		.ident = "Surface Pro 8 (Wi-Fi)",
 		.matches = {
 			DMI_MATCH(DMI_SYS_VENDOR, "Microsoft Corporation"),

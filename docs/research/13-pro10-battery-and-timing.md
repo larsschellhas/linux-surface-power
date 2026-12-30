@@ -4,7 +4,14 @@ Source: a Pro 10 tester (root dry-run on battery, slider 6, plus a Windows 20-mi
 Pro 10 blob (112.0.0.104, 101 lines, `direct`). Everything below was replayed with the engine (`surface-power-replay`, same blob).
 Markers as in the README of this folder.
 
-## PL1 on battery: the engine gives 30 W, Windows holds 10.6 W
+## PL1 on battery: resolved, the Windows 10.6 W was not a limit
+**Retracted by the tester on 17.11.2026** (linux-surface#2383, comment 6961388840) [M, tester]: the Windows load ran as
+background PowerShell jobs, which Windows power throttling slows on battery. With `powershell.exe` excluded, Windows holds
+30 W and steps to 25.5 W at minute 9, with controller activity on 505 and 509; the battery dry-run of the engine gives 25.5 W
+at 9.7 min (509 = 47.0 °C). No difference between Windows and Linux is left here. The tester says the 20.5 W of Recommended on
+AC may be affected the same way. The findings on the blob below stay valid; the last three points of the list, about the
+10.6 W, are obsolete.
+
 - **PL1 is the minimum of six inputs** [C]: skin controller (id 1, input 509), slider table, battery-current controller (id 6),
   posture table (30 W), Modern Standby table (100 W in phase 4), and controller 9.
 - **Controller 9 is a constant 30 W on battery** [C]. Its input is the battery current smoothed over 5 s (limits ±15 A, discharge
@@ -18,7 +25,7 @@ Markers as in the README of this folder.
   it never engages at a 30 W load [C, engine]. With level 7 it would engage at 3.9 A and reach 8.5 W after about 5 minutes.
 - **Slider table: only states 2 and 7 give less than 30 W: 12.8 W and 10.5 W** [C]. Our mapping gives slider 6 (Best performance,
   battery) -> state 6 -> 30 W.
-- **Finding:** the engine path is consistent with the tester's numbers (30 / 55 / 109 / 68 / 107.9 W reproduced). Windows' 10.6 W
+- **Obsolete (see above):** the engine path is consistent with the tester's numbers (30 / 55 / 109 / 68 / 107.9 W reproduced). Windows' 10.6 W
   matches the state-7 value of the slider table (10.5 W) and nothing else in the blob [C match]. It arrives as a step after about
   3 minutes, stays constant for 16 minutes, and the Windows client logs no controller activity on battery; a controller (6) would
   ramp over minutes and show up in that log. So the likely cause is that Windows moves the system state to 7 after about 3 minutes of
@@ -51,4 +58,4 @@ Markers as in the README of this folder.
   1/8 W, UEFI 23.104.143) [M]. With EC data the blob sets 109 W on AC and on battery.
 - Loaded battery dry-run (root, thermald stopped, slider 6, 15 min) [M, tester]: PL1 30 W until sensor 509 reaches 47 °C (9.7 min),
   then 25.5 W; `/3` 84 → 81 W, `/13` 20, `/16` 1 → 0 after 2 min, `/7` and `/8` 0. The battery controllers never engage, as
-  the engine analysis expects. The Windows 10.6 W on battery is still unexplained by the blob alone (energy saver [H]).
+  the engine analysis expects. The Windows 10.6 W on battery was throttling of the load (see above).

@@ -15,7 +15,7 @@ from .undo import unload_module
 NAME = "surface_rapl_mmio"
 SOURCES = ("surface_rapl_mmio.c", "Kbuild", "Makefile")
 # SKUs in the module's DMI table: no unsafe_platform needed
-IN_MODULE_TABLE = {"Surface_Book_3_1899", "Surface_Pro_8_1983", "Surface_Pro_10_for_Business_2079"}
+IN_MODULE_TABLE = {"Surface_Book_3_1899", "Surface_Laptop_4_1950:1951", "Surface_Pro_8_1983", "Surface_Pro_10_for_Business_2079"}
 LOCK_BITS = (1 << 31) | (1 << 63)
 PL1_FIELD, PL2_FIELD = 0x7FFF, 0x7FFF << 32
 WINDOW_FIELD = 0x7F << 17                      # the PL1 time window

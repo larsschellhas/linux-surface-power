@@ -303,7 +303,8 @@ class Check:
     def offset_reason(self) -> str | None:
         """Why S6 cannot run on this machine, or None."""
         _, parsed = system.blob(self.root)
-        self.offset_blob = parsed is not None and any(c.ref == offset.CHANNEL for c in parsed.output_channels)
+        # The channel section lists only the outputs with a default (the power limits): 509 appears as the output of a line.
+        self.offset_blob = parsed is not None and any(offset.CHANNEL in line.outputs for line in parsed.algorithms)
         if not self.offset_blob:
             return "the blob of this device has no sensor offset output (channel 509)"
         if os.geteuid() != 0 and self.root == "/":
