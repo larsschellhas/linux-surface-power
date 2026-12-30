@@ -127,6 +127,19 @@ class InstallControlTest(unittest.TestCase):
         self.assertEqual(self.called(), [])
         self.assertFalse(self.exists("etc/systemd/system/surface-powerd.service"))
 
+    def test_the_kernels_own_module_has_no_parameter_and_is_writable(self):
+        shutil.rmtree(os.path.join(self.root, "sys/module/surface_rapl_mmio/parameters"))
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.exists("etc/systemd/system/surface-powerd.service"))
+
+    def test_refuses_without_any_module(self):
+        shutil.rmtree(os.path.join(self.root, "sys/module/surface_rapl_mmio"))
+        r = self.run_script()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("load the module", r.stderr)
+        self.assertEqual(self.called(), [])
+
     def test_leaves_another_installation_alone(self):
         self.put("etc/systemd/system/surface-powerd.service", "theirs\n")
         r = self.run_script()

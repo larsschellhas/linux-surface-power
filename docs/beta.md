@@ -24,11 +24,13 @@ Join only after your device issue announces that the beta is open. See the [curr
   the daemon then does that, or suspends where hibernation is not set up.
 - A reboot does **not** end the beta: the daemon starts again. See "If something goes wrong".
 - thermald is disabled while the beta is installed.
-- **After a kernel update the daemon does not run** until you install again (below). Your firmware's limits apply meanwhile.
-- The module is not part of the kernel yet and taints it.
+- **After a kernel update the daemon does not run** until you install again (below), unless the new kernel contains the module itself.
+  Your firmware's limits apply meanwhile.
+- The module the installer builds is not part of the kernel and taints it. If your kernel already contains the module and has loaded it, the
+  installer uses that one.
 
 ## Requirements
-The checkout of this repository; the headers of your running kernel, `make` and a compiler; Python with `venv` and `setuptools` (Debian,
+The checkout of this repository; the headers of your running kernel, `make` and a compiler (not needed if your kernel contains the module); Python with `venv` and `setuptools` (Debian,
 Ubuntu: `linux-headers-surface build-essential python3-venv python3-setuptools`). If `cat /sys/module/module/parameters/sig_enforce`
 shows `Y`, a module signing key your system trusts. Use the key from the control test or follow the [signing setup](specs/tester-kit.md#8-signing).
 
@@ -44,7 +46,8 @@ Stop your own scripts or services that write power limits, for good. Then:
 ```bash
 sudo sh scripts/install-beta.sh
 ```
-The installer builds the module for the running kernel, signs it where required, and starts the daemon with the writable module.
+The installer builds the module for the running kernel (or uses the kernel's own), signs it where required, and starts the daemon with the
+writable module.
 It enables the daemon at boot and disables thermald. It can take over an installed control test. Other daemon installations and
 separate module setups must be removed first. Build and signing checks run before installation. If loading fails after installation
 has begun, use the removal command below.
@@ -56,8 +59,9 @@ journalctl -b -u surface-powerd -o short-iso --no-hostname
 The latest start must show `mode control` and `PL path mmio`. If they say `dry-run` or `PL path msr`, remove it (below) and post the log.
 
 ## After an update
-- **New kernel:** boot it, make sure its headers are installed, then run `sudo sh scripts/install-beta.sh` again. Until then
-  `journalctl -b -u surface-powerd` says the daemon was `Skipped due to 'exec-condition'`.
+- **New kernel:** boot it and look at `journalctl -b -u surface-powerd`. If it says `Skipped due to 'exec-condition'`, make sure the
+  headers of the new kernel are installed, then `git pull` and run `sudo sh scripts/install-beta.sh` again. If it shows `mode control` and
+  `PL path mmio`, your kernel contains the module and nothing is to be done.
 - **New version of this project:** `git pull`, then run the installer again.
 
 ## If something goes wrong

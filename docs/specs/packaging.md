@@ -28,7 +28,7 @@ a tester or user installs and updates with the distribution's package manager, i
 |---|---|---|
 | `scripts/install-dry-run.sh` | `surface-powerd-dryrun.service`, enabled | venv `/opt/surface-power`, `pip install` of the checkout |
 | `scripts/install-control-test.sh` | `surface-powerd.service` with `--control` added (not enabled), sleep hook and `surface-power-sleep.service`, dGPU clock helper where the blob has `0B7B5350/201` | same venv; `ExecStart` rewritten by `sed` |
-| `scripts/install-beta.sh` | the control test, plus the module built and signed for the running kernel, a drop-in that loads it by name with `allow_write=1`, unit enabled, thermald disabled | same venv, module under `/lib/modules/$KVER/updates` |
+| `scripts/install-beta.sh` | the control test, plus the module built and signed for the running kernel, a drop-in that loads it by name with `allow_write=1` (a kernel that ships the module and has loaded it: that one, nothing built), unit enabled, thermald disabled | same venv, module under `/lib/modules/$KVER/updates` |
 
 The units in `packaging/systemd/` already name `/usr/bin/...` paths; the scripts rewrite them to the venv. `pyproject.toml` has version
 `0.1.0`; the repository has no tag (17.12.2026). After a kernel update the beta's module is missing until the installer runs again
@@ -155,7 +155,8 @@ move or stay.
 
 The package contains no module. Until `surface_rapl_mmio` is in the linux-surface kernel:
 - **As today** [D, decided by the maintainer 18.12.2026, O-1]: `install-beta.sh` builds, signs and installs the module and adds the drop-in, on top of the package.
-  After a kernel update the daemon is skipped until the script runs again (`../beta.md`).
+  After an update to a kernel without the module the daemon is skipped until the script runs again (`../beta.md`). With a kernel that ships the module, the
+  script and the drop-in use that one (plan D16).
 - **Alternative, not taken (O-1):** a separate package `surface-rapl-mmio-dkms`. It would rebuild the module after every kernel
   update. Against it: it is the DKMS module the plan's principle rules out; under enforced signatures DKMS signs with its own key, and current
   DKMS makes that key without the restriction to kernel modules, so enrolling it would let it sign boot programs [C,

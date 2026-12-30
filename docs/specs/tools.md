@@ -71,14 +71,18 @@ device's blob has `0B7B5350/201` (`python3 -m surface_power.tools.dgpu_output`; 
 - `scripts/install-dry-run.sh`: `surface-powerd-dryrun.service`, enabled (long dry-run, AC-L4).
 - `scripts/install-control-test.sh` (04.12.2026): for `../control-test.md`; `surface-powerd.service` as packaged, with `--control` added, **not
   enabled** (the module is loaded by hand; a daemon started at boot without it would control through the MSR copy). It refuses without a
-  writable `surface_rapl_mmio` module, next to any other installation of the daemon, and where `/usr/lib/systemd/system-sleep` cannot be
+  writable `surface_rapl_mmio` module (the prototype with `allow_write=Y`, or the kernel's own, which has no such parameter), next to any other installation of the daemon, and where `/usr/lib/systemd/system-sleep` cannot be
   written. `--remove` removes only what it installed. Tests `tests/test_install_control_test.py` (fake root, every system tool replaced).
   Run as root on the SB3 15" as part of the beta installation (05.12.2026), not yet on a tester's device.
 - `scripts/install-beta.sh` (04.12.2026, plan L9): for `../beta.md`. On top of the control-test installation (which it calls): the module built
   for the running kernel in a temporary copy, signed where signatures are enforced (`tools/kit/signing.py`), installed under
   `/lib/modules/<release>/updates` with `options surface_rapl_mmio allow_write=1`; a drop-in of `surface-powerd.service` that loads it by name
-  (`modprobe@`) and starts the daemon only if `allow_write` reads `Y` (`ExecCondition=`: otherwise the unit is skipped, firmware values;
-  checked with transient user units, systemd 255); the unit enabled, thermald disabled until `--remove`. No DKMS. It refuses before any change
+  (`modprobe@`) and starts the daemon only if the module is loaded and `allow_write` reads `Y` or does not exist (the kernel's own module, plan D16)
+  (`ExecCondition=`: otherwise the unit is skipped, firmware values; all four cases checked with transient user units, systemd 255, 20.12.2026 [M]); the unit enabled, thermald disabled until `--remove`. No DKMS. **Where the running kernel ships the module** (a file under `/lib/modules/<release>/kernel`) **and has loaded it** (no parameter `allow_write`),
+  that one is used [D, D16]: nothing is built, signed, unloaded or configured, and a copy of ours for this kernel is removed, because `updates` comes before the
+  kernel's own modules. Where the kernel's module is not loaded (the device is not in its table), ours is built as before and takes precedence. After an update from
+  a kernel without the module to one with it, the installed beta goes on without the installer: the options file stays, and the kernel ignores the unknown
+  parameter with a warning [C, `kernel/module/main.c`]. `--remove` leaves the kernel's module loaded. This path ran only on the fake root. It refuses before any change
   next to tuned, another installation or another setup of the module, and without headers, build or signature. Tests
   `tests/test_install_beta.py` (fake root). Checked on the SB3 15" 05.12.2026: install, suspend, reboot, start without the module (skipped),
   reinstall, removal, all passed; not run on another device, no real kernel update yet. The unit allows 3 starts in 10 minutes: every

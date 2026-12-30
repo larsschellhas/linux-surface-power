@@ -11,6 +11,7 @@ from fakemachine import ENABLED_28, FIRMWARE_OFF, FakeMachine
 from surface_power.tools import check
 from surface_power.tools.kit import MCHBAR_BY_PLATFORM, chain, result, undo
 
+MODULE = "sys/module/surface_rapl_mmio"
 YES = {"I accept": "I accept", "Collect": "y", "load test": "y", "kernel module": "y", "write test": "write", "unusual": ""}
 
 
@@ -127,6 +128,47 @@ class FullChain(KitRun):
         self.assertIn("watch", data)
         self.assertNotIn("somewhere", text)                 # the builder named in /proc/version is not taken over
         self.assertLess(len(text), result.LIMIT)
+
+
+class KernelsOwnModule(KitRun):
+    """The linux-surface form, loaded by its alias: no parameter, and nothing left for S3 to S5 to unlock (plan D16)."""
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(self.m.fs.path(MODULE))
+        self.m._zone_from_register()
+
+    def test_the_module_stages_are_skipped_and_the_module_is_left_alone(self):
+        c, agreed, _ = self.go()
+        self.assertFalse(agreed["module"])
+        self.assertEqual(self.statuses(c), {"S1": "passed", "S2": "passed", **{s: "skipped" for s in ("S3", "S4", "S5", "S6")}})
+        self.assertIn("your kernel already contains the module", c.result.stages["S3"]["summary"])
+        self.assertIsNone(c.result.stages["S3"].get("unlock"))
+        self.assertTrue(os.path.isdir(self.m.fs.path(MODULE)))
+        self.assertFalse([cmd for cmd in self.m.commands if cmd[0] in ("insmod", "make") or "rmmod" in " ".join(cmd)])
+        self.assertEqual(self.m.reg(), FIRMWARE_OFF)
+
+    def test_nobody_is_sent_to_the_signing_setup_for_it(self):
+        self.m.fs.write("sys/module/module/parameters/sig_enforce", "Y")
+        why, unlock = self.check_object().module_reason()
+        self.assertIn("your kernel already contains the module", why)
+        self.assertIsNone(unlock)
+
+    def test_it_does_not_count_as_a_module_the_kit_left_behind(self):
+        c = self.check_object()
+        c.markers.begin("S6")
+        c.close()
+        self.assertEqual(chain.Markers(self.m.root).locks(), {})
+
+    def test_ours_loaded_by_hand_is_still_to_be_unloaded_first(self):
+        self.m.fs.write(MODULE + "/parameters/allow_write", "Y")
+        why, unlock = self.check_object().module_reason()
+        self.assertIn("already loaded", why)
+        self.assertIn("unload it first", unlock)
+        c = self.check_object()
+        c.markers.begin("S6")
+        c.close()
+        self.assertEqual(list(chain.Markers(self.m.root).locks()), ["S6"])
 
 
 class MsrModule(KitRun):

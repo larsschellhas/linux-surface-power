@@ -166,6 +166,26 @@ class PathChoiceTest(MmioDaemonBase):
         self.assertEqual(self.zone_of(d, PL1), self.fs.path(MSR_ZONE))
         d.stop()
 
+    def test_md25_the_kernels_module_without_the_parameter_gives_the_mmio_path(self):
+        self.fs.add_mmio_zone(allow_write=None)
+        d = self.start("--control")
+        self.assertEqual((d.pl_path.kind, d.pl_path.source), ("mmio", "module"))
+        self.assertIn("no allow_write parameter", d.pl_path.reason)
+        self.assertEqual(self.zone_of(d, PL1), self.fs.path(MMIO_ZONE))
+        d.cycle(0)
+        self.assertIn("always writable", self.status()["pl_path_reason"])
+        self.assertEqual(self.fs.read(f"{MMIO_ZONE}/enabled"), "1")
+        d.stop()
+        self.assertEqual(self.fs.read(f"{MMIO_ZONE}/enabled"), "0")
+
+    def test_md26_a_parameter_that_cannot_be_read_is_not_the_kernels_module(self):
+        self.fs.add_mmio_zone(allow_write=None)
+        os.makedirs(self.fs.path(MMIO_PARAM))                # exists, reading it fails (also for root)
+        d = self.start("--control")
+        self.assertEqual(d.pl_path.kind, "msr")
+        self.assertIn("read-only (allow_write=?)", d.pl_path.reason)
+        d.stop()
+
     def test_md3_no_zone_gives_msr(self):
         d = self.start("--control")
         self.assertEqual((d.pl_path.kind, d.pl_path.reason), ("msr", "no MMIO zone"))

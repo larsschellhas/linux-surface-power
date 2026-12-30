@@ -1,6 +1,6 @@
 # Spec: daemon side of the MMIO write path (KM-9) and reading the MMIO copy (B11)
 
-Version 0.3, 24.11.2026 (0.1 written after the re-check of the SB3 tests; 0.2 with the maintainer's decisions of the same day, section 13; 0.3 implemented, section 15).
+Version 0.4, 20.12.2026 (0.4: the linux-surface form of the module without `allow_write`, 2.1; 0.1 written after the re-check of the SB3 tests; 0.2 with the maintainer's decisions of the same day, section 13; 0.3 implemented, section 15).
 Implements KM-9 and KM-A7 of `../requirements/kernel-modules.md` and work packages B11 and B12 of `../plan.md`. Builds on
 `kernel-mmio-rapl.md` 0.4 (the module), `outputs.md` 1–3 (output stage), `supervisor.md` 3, 5, 7 (snapshot, foreign changes, suspend) and
 `monitoring.md` (status). Markers [C] source, [M] measured, [H] hypothesis, [D] design decision. **State: implemented 24.11.2026 (plan B12
@@ -23,8 +23,11 @@ testable as one unit (KM-A7) and versioned together with the module's spec. The 
 Once at start, before the snapshot; not changed while the daemon runs.
 1. `mmio` when all of these hold:
    - an MMIO zone named `package-0` exists with constraints named `long_term` and `short_term`;
-   - it is writable: for a module zone `/sys/module/surface_rapl_mmio/parameters/allow_write` reads `Y`; a kernel zone counts as writable (decided
-     24.11.2026, 13.1: it writes the same register as Windows, MCHBAR + `0x59a0` [C, `research/15` 3]); no SMF device with 00:04.0 is measured yet, so the
+   - it is writable. A **module zone** comes in two forms, told apart by the file `/sys/module/surface_rapl_mmio/parameters/allow_write` (plan D13, D16):
+     the prototype of this repository has it, and the zone is writable only if it reads `Y`; the linux-surface form has no parameter and is always writable
+     on the devices in its table [C, driver source, [kernel#220](https://github.com/linux-surface/kernel/pull/220)], so a loaded module without the file counts as writable and the reason says so. A
+     file that exists but cannot be read counts as read-only. A module built into the kernel (`=y`) has no directory under `/sys/module` (no parameter,
+     no version) [H, not tried]: its zone is of "unknown origin" and the path is `msr`. A **kernel zone** counts as writable (decided 24.11.2026, 13.1: it writes the same register as Windows, MCHBAR + `0x59a0` [C, `research/15` 3]); no SMF device with 00:04.0 is measured yet, so the
      first such device is checked with a report before its profile gets `tested = true`;
    - the marker `/run/surface-power/mmio-unusable` does not exist (4.1);
    - the device profile does not set `outputs.mmio = false` (an emergency switch for a device where the path misbehaves).
@@ -188,7 +191,7 @@ Dry-run chooses the path, computes and logs the values for it and shows them in 
 
 ## 12. Tests (written before the code; all exist since 24.11.2026 except MB-5 … MB-7, which belong to the optional B)
 On the fake sysfs of `tests/fakesys.py`, extended by an MMIO zone (`sys/class/powercap/intel-rapl-mmio:0` with `name`, `enabled`, `constraint_0/1_*`), the module's
-parameter file `sys/module/surface_rapl_mmio/parameters/allow_write`, an optional `sys/bus/pci/devices/0000:04.0` and a fake register file for `/dev/mem` reads.
+parameter file `sys/module/surface_rapl_mmio/parameters/allow_write` (absent for the linux-surface form), an optional `sys/bus/pci/devices/0000:04.0` and a fake register file for `/dev/mem` reads.
 
 | ID | Covers | Setup | Expected |
 |---|---|---|---|
@@ -216,6 +219,8 @@ parameter file `sys/module/surface_rapl_mmio/parameters/allow_write`, an optiona
 | MD-22 | 2.6 | MMIO zone removed during the run | restore of the MSR keys, exit with error, no traceback loop |
 | MD-23 | 11 | dry-run on `mmio` | no write at all (fake files unchanged), status shows the path and the values |
 | MD-24 | 9 | `mmio` path, MSR copy below the computed PL1 | warning about the MSR copy once; no MMIO warning |
+| MD-25 | 2.1 | module zone, module loaded without the parameter `allow_write` (linux-surface form) | `mmio`, reason "always writable"; the copy is switched on and restored as in MD-8/14 |
+| MD-26 | 2.1 | module zone, the parameter exists but cannot be read | `msr`, reason "read-only (allow_write=?)" |
 | MB-1 | 8.3 E | config file of 64 bytes (the view without `CAP_SYS_ADMIN`) | `read_mmio` gives `None` with the reason "beyond 64 bytes"; one log line per run; status `mmio_unreadable` set |
 | MB-2 | 8.3 E | config readable, MCHBAR bit 0 clear | reason "MCHBAR not enabled", one line |
 | MB-3 | 8.3 E | `/dev/mem` not readable | reason "/dev/mem not readable", one line |

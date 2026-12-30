@@ -5,8 +5,8 @@
 #   - the sleep hook and surface-power-sleep.service;
 #   - only where the device's blob has a dGPU limit (0B7B5350/201): the clock helper of the dGPU stand-in
 #     (surface-gpu-clockd.socket and .service).
-# surface-powerd.service is NOT enabled: the module surface_rapl_mmio is loaded by hand, and a daemon started at boot without it
-# would control through the MSR copy. After a reboot the daemon does not run.
+# surface-powerd.service is NOT enabled: the module surface_rapl_mmio is loaded by hand (unless the kernel ships it), and a daemon
+# started at boot without it would control through the MSR copy. After a reboot the daemon does not run.
 # Usage (as root):  sh scripts/install-control-test.sh            install or update, then (re)start
 #                   sh scripts/install-control-test.sh --remove   stop and remove everything this script installed
 # scripts/install-beta.sh uses it too (SURFACE_POWER_BETA=1; --check: only the checks that can refuse an installation).
@@ -21,7 +21,7 @@ GPU_UNIT=$UNITS/surface-gpu-clockd.service
 GPU_SOCKET=$UNITS/surface-gpu-clockd.socket
 # Written before anything else, so that a half-finished installation can be repeated or removed.
 MARK=$ROOT/var/lib/surface-power/control-test.installed
-ALLOW=$ROOT/sys/module/surface_rapl_mmio/parameters/allow_write
+LOADED=$ROOT/sys/module/surface_rapl_mmio
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 die() { echo "$*" >&2; exit 1; }
@@ -62,7 +62,9 @@ if [ "${1:-}" = "--check" ]; then
 fi
 [ -z "${1:-}" ] || die "unknown option: $1"
 
-[ "$(cat "$ALLOW" 2>/dev/null)" = Y ] || die "load the module with allow_write=1 first (docs/control-test.md, step 2)"
+# Writable: our module with allow_write=Y, or the kernel's own, which has no such parameter and is always writable.
+[ -d "$LOADED" ] && { [ ! -e "$LOADED/parameters/allow_write" ] || grep -qx Y "$LOADED/parameters/allow_write"; } ||
+    die "load the module with allow_write=1 first (docs/control-test.md, step 2)"
 check_other
 
 mkdir -p "$(dirname "$MARK")" "$UNITS"

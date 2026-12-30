@@ -148,7 +148,7 @@ class FakeMachine:
                 self.journal.append("Loading of module with unavailable key is rejected")
                 return 1, self.insmod_error
             self.loaded_params, self.saved = cmd[2:], self.reg()
-            os.makedirs(self.fs.path("sys/module/surface_rapl_mmio"))
+            self.fs.write("sys/module/surface_rapl_mmio/parameters/allow_write", "Y" if "allow_write=1" in cmd else "N")
             self._zone_from_register()
             self.journal.append("surface_rapl_mmio: intel-rapl-mmio zone created")
             return 0, ""

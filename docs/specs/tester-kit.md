@@ -117,10 +117,15 @@ device, S3–S5 on every Intel device with a profile. Within one run:
 |---|---|---|---|
 | S1 | S0 | – | – (what cannot be read is recorded) |
 | S2 | S1 | AC, the tester's consent | the load ran to its end without the abort of 6.4 |
-| S3 | S1 | Intel with a profile; no 00:04.0; module not loaded; headers and build tools; lockdown `none`; a signing case that can load (8); the watchdog runs; thermald is not running; the kit's own read of the register is plausible: MCHBAR equals the constant of the platform type, the unit register is sane, PL1 and PL2 between 3 and 400 W, no lock bit [numbers D]; consent | the register does not change at the load or while loaded; zone equals the register (PL1, PL2, PL1 enable, window); energy counter counts; after unload the register is bit-identical; no new bad taint bit (machine check, bad page, oops, warning, soft lockup) and no such line in the kernel log |
+| S3 | S1 | Intel with a profile; no 00:04.0; module not loaded (also not the kernel's own, see below); headers and build tools; lockdown `none`; a signing case that can load (8); the watchdog runs; thermald is not running; the kit's own read of the register is plausible: MCHBAR equals the constant of the platform type, the unit register is sane, PL1 and PL2 between 3 and 400 W, no lock bit [numbers D]; consent | the register does not change at the load or while loaded; zone equals the register (PL1, PL2, PL1 enable, window); energy counter counts; after unload the register is bit-identical; no new bad taint bit (machine check, bad page, oops, warning, soft lockup) and no such line in the kernel log |
 | S4 | S3 passed | no program that writes limits is running (6.4); consent | register unchanged at the load, while loaded and after the unload; no new kernel trouble |
 | S5 | S4 and S2 passed | writers stopped; AC; S2 reached a plateau; the tester types the word the kit asks for | 6.5 |
 
+- **The kernel already has the module** (linux-surface form, plan D13; decided here for D16, 20.12.2026 [D]): it is loaded by its alias and has no parameter
+  `allow_write`. S3 to S5 are then skipped, with that reason and nothing to unlock, before the signing setup or the headers are asked for. They test the prototype
+  and collect the evidence for a table entry, and the kernel loads its module only on a device that is in its table, so nothing is left to unlock. The kit does not
+  unload the kernel's module, and it does not count as one the kit left behind (markers). On a device the kernel's table does not have, its module
+  refuses to load, and the stages run with the prototype as before. A prototype loaded by hand must still be unloaded first.
 - **Outcomes:** `passed`; `failed` (something unexpected happened to the machine or the register: recorded on the machine); `not-passed` (no verdict
   possible, or the write had no effect: nothing unexpected, nothing recorded); `skipped`. Only `passed` unlocks the next module stage. A module the
   kernel refuses to load is `skipped`: nothing changed.
